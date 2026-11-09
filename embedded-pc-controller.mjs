@@ -41,6 +41,8 @@ export function embeddedPcControllerDefinition() {
     env: {
       ...(electronRuntime ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
       NOCTAN_EMBEDDED_PC_CONTROLLER: "1",
+      // its logs/screenshots/browser profiles (see scripts/patch-pc-controller.mjs)
+      MCP_DATA_DIR: join(process.env.NOCTAN_DATA_DIR || join(homedir(), ".noctan", "data"), "pc-controller"),
       ...(process.platform === "darwin"
         ? { MCP_SETTINGS_PATH: macSettingsPath(process.env.NOCTAN_DATA_DIR || join(homedir(), ".noctan", "data")) }
         : {}),

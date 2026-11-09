@@ -9,6 +9,7 @@
     "noctan-mcp": "bridge.mjs"
   },
   "scripts": {
+    "postinstall": "node scripts/patch-pc-controller.mjs",
     "start": "node server.mjs",
     "desktop": "electron .",
     "mcp": "node bridge.mjs",
