@@ -251,6 +251,9 @@
             <span>Claude API</span><strong id="apiState">Pendente</strong>
           </div>
           <div class="integration">
+            <span>Claude API (reserva)</span><strong id="apiBackupState">Opcional</strong>
+          </div>
+          <div class="integration">
             <span>OpenAI API</span><strong id="openaiApiState">Pendente</strong>
           </div>
           <div class="integration">
@@ -284,6 +287,14 @@
         <label
           >Chave da Anthropic API<input
             id="anthropicApiKey"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="sk-ant-••••••••••••••••"
+        /></label>
+        <label
+          >Chave reserva da Anthropic (opcional; usada quando a principal ficar sem cr&eacute;dito)<input
+            id="anthropicBackupApiKey"
             type="password"
             autocomplete="off"
             spellcheck="false"

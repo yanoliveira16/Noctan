@@ -1368,6 +1368,10 @@ function updateConnectState() {
   $("apiState").className = anthropicConnected ? "ok" : "warn";
   $("openaiApiState").textContent = openaiConnected ? "Conectada" : "Pendente";
   $("openaiApiState").className = openaiConnected ? "ok" : "warn";
+  $("apiBackupState").textContent = d.providerKeys?.anthropicBackup
+    ? (d.providerKeys?.anthropicOnBackup ? "Em uso" : "Conectada")
+    : "Opcional";
+  $("apiBackupState").className = d.providerKeys?.anthropicBackup ? "ok" : "";
   const tunnel = d.pcController || {};
   const pcLocalConnected = Boolean(tunnel.localConnected);
   const pcLocalState = tunnel.localState || (tunnel.localMcpConfigured ? "idle" : "unconfigured");
@@ -1392,6 +1396,7 @@ function openConnect() {
   $("defaultProvider").value = state.config.provider === "openai" ? "openai" : "anthropic";
   $("openaiApiKey").value = "";
   $("anthropicApiKey").value = "";
+  $("anthropicBackupApiKey").value = "";
   $("tunnelRuntimeKey").value = "";
   $("connectError").textContent = "";
   show($("connectError"), false);
@@ -1592,6 +1597,7 @@ $("connectAll").onclick = async () => {
   const provider = $("defaultProvider").value === "openai" ? "openai" : "anthropic";
   const openaiKey = $("openaiApiKey").value.trim();
   const anthropicKey = $("anthropicApiKey").value.trim();
+  const anthropicBackupKey = $("anthropicBackupApiKey").value.trim();
   const runtimeKey = $("tunnelRuntimeKey").value.trim();
   const tunnelId = $("tunnelId").value.trim();
   const button = $("connectAll");
@@ -1601,6 +1607,7 @@ $("connectAll").onclick = async () => {
   try {
     if (
       !anthropicKey &&
+      !anthropicBackupKey &&
       !openaiKey &&
       !runtimeKey &&
       !state.discovery.providerKeys?.anthropic &&
@@ -1619,6 +1626,11 @@ $("connectAll").onclick = async () => {
         method: "POST",
         body: JSON.stringify({ key: anthropicKey, provider: "anthropic" }),
       });
+    if (anthropicBackupKey)
+      await request("/api/connect", {
+        method: "POST",
+        body: JSON.stringify({ key: anthropicBackupKey, provider: "anthropic-backup" }),
+      });
     if (runtimeKey || state.discovery.pcController?.runtimeKeyConfigured)
       await request("/api/tunnel/connect", {
         method: "POST",
@@ -1635,6 +1647,7 @@ $("connectAll").onclick = async () => {
     });
     $("openaiApiKey").value = "";
     $("anthropicApiKey").value = "";
+    $("anthropicBackupApiKey").value = "";
     $("tunnelRuntimeKey").value = "";
     $("tunnelId").value = "";
     await refresh();

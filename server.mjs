@@ -31,6 +31,9 @@ const SESSIONS = join(DATA, "sessions.json");
 const DELETED_SESSIONS = join(DATA, "deleted-sessions.json");
 const ATTACHMENTS = join(DATA, "attachments");
 const SECRET_FILE = join(DATA, "anthropic-key.dpapi");
+// Optional second Anthropic key (e.g. another Console organization). Used only
+// when the main key answers "credit balance is too low" / "usage limits".
+const BACKUP_SECRET_FILE = join(DATA, "anthropic-key-backup.dpapi");
 const OPENAI_SECRET_FILE = join(DATA, "openai-key.dpapi");
 const TUNNEL_SECRET_FILE = join(DATA, "tunnel-runtime-key.dpapi");
 const HOST = "127.0.0.1",
@@ -68,6 +71,34 @@ let config = { ...defaults },
 const BOOT_ID = randomUUID();
 const bootRecoveryClaims = new Set();
 const BILLING_ERROR_PATTERN = /credit balance is too low|usage limits/i;
+// The backup key lives only in memory here (never in process.env, so the agent's
+// own tools do not inherit it). Once the main key runs out of credit, runs use
+// the backup until the app restarts or the main key is saved again.
+let anthropicMainKey = null;
+let anthropicBackupKey = null;
+let anthropicOnBackup = false;
+function applyAnthropicKey() {
+  const key = anthropicOnBackup ? anthropicBackupKey : anthropicMainKey || anthropicBackupKey;
+  if (key) process.env.ANTHROPIC_API_KEY = key;
+  else delete process.env.ANTHROPIC_API_KEY;
+}
+function switchToBackupAnthropicKey() {
+  if (anthropicOnBackup || !anthropicBackupKey || !anthropicMainKey || anthropicBackupKey === anthropicMainKey) return false;
+  anthropicOnBackup = true;
+  applyAnthropicKey();
+  return true;
+}
+function isBillingFailure(item) {
+  if (item?.type === "result")
+    return Boolean(item.is_error) && BILLING_ERROR_PATTERN.test(String(item.result || ""));
+  if (item?.type === "assistant") {
+    if (item.error === "billing_error") return true;
+    const text = (item.message?.content || []).filter((b) => b?.type === "text").map((b) => b.text).join(" ");
+    return item.message?.model === "<synthetic>" && BILLING_ERROR_PATTERN.test(text);
+  }
+  if (item?.type) return false;
+  return BILLING_ERROR_PATTERN.test(String(item?.message || item || ""));
+}
 let desktopHandoffHandler = null;
 const recentHandoffs = new Map();
 
@@ -997,9 +1028,12 @@ async function runAgent(req, res) {
     }
     let retriedMissingSession = false;
     let retriedTerminatedToolSession = false;
+    let retriedBackupKey = false;
+    const resumeBeforeRun = opts.resume;
     for (;;) {
       let missingSessionResult = null;
       let terminatedToolSession = false;
+      let billingSwitched = false;
       const q = query({ prompt: effectivePrompt, options: opts });
       if (typeof q.supportedCommands === "function") {
         try {
@@ -1025,6 +1059,10 @@ async function runAgent(req, res) {
       }
       try {
       for await (const m of q) {
+      if (!retriedBackupKey && isBillingFailure(m) && switchToBackupAnthropicKey()) {
+        billingSwitched = true;
+        break;
+      }
       generatedImageEvidence.push(m.message?.content || m.result || []);
       if ((m.message?.content || []).some((block) =>
         block?.type === "tool_result" && /session terminated/i.test(
@@ -1167,7 +1205,18 @@ async function runAgent(req, res) {
       }
       } catch (error) {
         if (opts.resume && !retriedMissingSession && !finalText.trim() && isMissingClaudeSessionError(error)) missingSessionResult = error;
+        else if (!retriedBackupKey && isBillingFailure(error) && switchToBackupAnthropicKey()) billingSwitched = true;
         else throw error;
+      }
+      if (billingSwitched) {
+        retriedBackupKey = true;
+        if (finalText.trim() && s.claudeSessionId) {
+          opts.resume = s.claudeSessionId;
+          effectivePrompt = "A execução anterior parou porque a chave de API ficou sem crédito; agora há outra chave ativa. Continue exatamente do ponto em que parou, sem repetir ações, comandos ou etapas já concluídos.";
+        } else if (resumeBeforeRun) opts.resume = resumeBeforeRun;
+        else delete opts.resume;
+        send(res, "notice", { text: "A chave principal da Anthropic ficou sem crédito; continuei com a chave reserva." });
+        continue;
       }
       if (!missingSessionResult && terminatedToolSession && !retriedTerminatedToolSession) {
         retriedTerminatedToolSession = true;
@@ -1310,6 +1359,8 @@ async function discover() {
     ),
     providerKeys: {
       anthropic: Boolean(process.env.ANTHROPIC_API_KEY),
+      anthropicBackup: Boolean(anthropicBackupKey),
+      anthropicOnBackup,
       openai: Boolean(process.env.OPENAI_API_KEY),
     },
     pcController: {
@@ -1416,6 +1467,12 @@ if (existsSync(SECRET_FILE)) {
   try { process.env.ANTHROPIC_API_KEY = await loadApiKey(SECRET_FILE, "anthropic"); }
   catch { console.warn("Noctan: protected key unavailable for this Windows user."); }
 }
+anthropicMainKey = process.env.ANTHROPIC_API_KEY || null;
+if (existsSync(BACKUP_SECRET_FILE)) {
+  try { anthropicBackupKey = await loadApiKey(BACKUP_SECRET_FILE, "anthropic"); }
+  catch { console.warn("Noctan: protected backup key unavailable for this Windows user."); }
+}
+applyAnthropicKey();
 if (existsSync(OPENAI_SECRET_FILE)) {
   try { process.env.OPENAI_API_KEY = await loadApiKey(OPENAI_SECRET_FILE, "openai"); }
   catch { console.warn("Noctan: protected OpenAI key unavailable for this Windows user."); }
@@ -1590,18 +1647,39 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req),
         key = String(b.key || "").trim(),
         provider = b.provider === "openai" ? "openai" : "anthropic";
+      if (b.provider === "anthropic-backup") {
+        await saveApiKey(key, BACKUP_SECRET_FILE, "anthropic");
+        anthropicBackupKey = key;
+        applyAnthropicKey();
+        return json(res, 200, { ok: true, provider: "anthropic-backup", apiKeyConfigured: true, persisted: true });
+      }
       const destination = provider === "openai" ? OPENAI_SECRET_FILE : SECRET_FILE;
       await saveApiKey(key, destination, provider);
       if (provider === "openai") process.env.OPENAI_API_KEY = key;
-      else process.env.ANTHROPIC_API_KEY = key;
+      else {
+        process.env.ANTHROPIC_API_KEY = key;
+        anthropicMainKey = key;
+        anthropicOnBackup = false;
+      }
       return json(res, 200, { ok: true, provider, apiKeyConfigured: true, persisted: true });
     }
     if (req.method === "DELETE" && path === "/api/connect") {
       const b = await readBody(req).catch(() => ({}));
       const provider = b.provider === "openai" ? "openai" : "anthropic";
+      if (b.provider === "anthropic-backup") {
+        await removeApiKey(BACKUP_SECRET_FILE);
+        anthropicBackupKey = null;
+        anthropicOnBackup = false;
+        applyAnthropicKey();
+        return json(res, 200, { ok: true, provider: "anthropic-backup", apiKeyConfigured: false });
+      }
       await removeApiKey(provider === "openai" ? OPENAI_SECRET_FILE : SECRET_FILE);
       if (provider === "openai") delete process.env.OPENAI_API_KEY;
-      else delete process.env.ANTHROPIC_API_KEY;
+      else {
+        anthropicMainKey = null;
+        anthropicOnBackup = false;
+        applyAnthropicKey();
+      }
       return json(res, 200, { ok: true, provider, apiKeyConfigured: false });
     }
     if (req.method === "POST" && path === "/api/pc-controller/connect") {
