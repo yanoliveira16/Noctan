@@ -57,6 +57,7 @@
       "node_modules/**/*",
       "realtime-stt-worker.mjs",
       "secure-key.mjs",
+    "plugin-paths.mjs",
       "preload.cjs",
       "mobile-gateway.mjs"
     ],

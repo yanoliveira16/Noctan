@@ -1391,8 +1391,26 @@ function updateConnectState() {
     ? "Conectados"
     : "Não encontrados";
 }
+// Ready-to-paste configs for other local AI clients. The MCP endpoint only
+// accepts local calls, so the address is always this PC's own Noctan.
+function otherAisSnippets(origin = location.origin) {
+  const url = origin.replace(/\/$/, "") + "/mcp";
+  return [
+    ["Claude Code (terminal)", [`claude mcp add --transport http --scope user noctan ${url}`]],
+    ["Codex (~/.codex/config.toml)", ["[mcp_servers.noctan]", `url = "${url}"`]],
+    ["Cursor e outros (mcp.json)", JSON.stringify({ mcpServers: { noctan: { url } } }, null, 2).split("\n")],
+  ];
+}
+function renderOtherAis() {
+  const box = $("otherAisConfig");
+  if (!box) return;
+  box.innerHTML = otherAisSnippets()
+    .map(([label, code]) => `<span class="snippetLabel">${escapeHtml(label)}</span>${codeBlockHtml(code)}`)
+    .join("");
+}
 function openConnect() {
   updateConnectState();
+  renderOtherAis();
   $("defaultProvider").value = state.config.provider === "openai" ? "openai" : "anthropic";
   $("openaiApiKey").value = "";
   $("anthropicApiKey").value = "";

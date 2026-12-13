@@ -237,7 +237,7 @@
       <section class="modal connectModal">
         <div class="modalHead">
           <div>
-          <span class="eyebrow">CONFIGURA&Ccedil;&Atilde;O R\u00c1PIDA</span>
+          <span class="eyebrow">CONFIGURA&Ccedil;&Atilde;O R&Aacute;PIDA</span>
             <h2>Conectar o Noctan</h2>
           </div>
           <button id="closeConnect" class="ghost">✕</button>
@@ -264,7 +264,7 @@
             ><strong id="vaultState">Detectado</strong>
           </div>
           <div class="integration">
-            data-prompt="Liste os MCPs e ferramentas dispon&iacute;veis nesta sess&atilde;o."
+            <span>MCPs</span
             ><strong id="mcpState">Detectados</strong>
           </div>
           <div class="integration">
@@ -323,6 +323,14 @@
             >S&atilde;o acessados pelos MCPs j&aacute; instalados. Cada servi&ccedil;o pode pedir
             login próprio quando for usado pela primeira vez.</span
           >
+        </div>
+        <div class="oauthNote otherAis">
+          <strong>Conectar outras IAs neste PC (Claude Code, Codex, Cursor...)</strong
+          ><span
+            >Com o Noctan aberto, outra IA pode usar as ferramentas do PC Controller e entregar tarefas ao Noctan.
+            Isso d&aacute; acesso ao seu computador: conecte s&oacute; IAs em que voc&ecirc; confia.</span
+          >
+          <div id="otherAisConfig"></div>
         </div>
         <p id="connectError" class="error" hidden></p>
         <div class="actions">

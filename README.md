@@ -54,9 +54,11 @@ Essa é a chave usada pelo chat GPT dentro do Noctan. Uso da API é separado de 
 
 Crie ou gerencie uma chave em:
 
-https://console.anthropic.com/settings/keys
+https://platform.claude.com/settings/keys
 
 Essa chave é usada pelo chat Claude dentro do Noctan. Consulte diretamente a Anthropic para preços, créditos e elegibilidade atuais.
+
+**Chave reserva (opcional).** Em **Conectar tudo** há um campo para uma segunda chave da Anthropic, por exemplo de outra organização do Console. O Noctan usa a principal primeiro; quando ela responde sem crédito ("credit balance is too low" ou "usage limits"), a conversa troca sozinha para a reserva e continua de onde parou. Ao reiniciar o app (ou salvar a principal de novo), ele volta a tentar a principal. Dica: se uma das chaves tem créditos que expiram (como os créditos mensais de planos do Claude), deixe essa como principal.
 
 ### Runtime API Key do Secure Tunnel
 
@@ -74,6 +76,21 @@ Passo a passo para ligar o conector num PC novo (túnel, Runtime Key e prompts p
 O ChatGPT não descobre aplicativos locais apenas por uma instrução escrita no prompt. Para receber tarefas originadas no ChatGPT, a conta precisa autorizar uma vez o app/conector **Noctan**. Depois desse vínculo, não é necessário instalar o repositório PC Controller, Node.js ou manter PowerShell aberto. O Noctan Desktop precisa estar aberto (pode ficar minimizado), pois ele mantém o servidor local e o Secure MCP Tunnel ativos. Remover ou desconectar o app Noctan no ChatGPT remove esse canal e exige uma nova autorização. Uma distribuição pública sem configuração manual exigirá publicar o Noctan como App do ChatGPT com autenticação e roteamento por usuário; não é seguro compartilhar um único Tunnel ID ou uma Runtime Key entre usuários.
 
 As chaves salvas pelo Noctan ficam em arquivos protegidos pela criptografia vinculada ao usuário do Windows. Nunca publique chaves no GitHub, no README, no Vault ou em conversas compartilhadas.
+
+## Ferramentas do Claude Code: MCPs, skills e plugins
+
+Com a Anthropic, o chat usa o mesmo motor do Claude Code (Claude Agent SDK) e lê sozinho o que já está configurado no PC:
+
+- **MCPs** de `~/.claude.json`, `~/.claude/settings.json` e do `.mcp.json` do workspace;
+- **skills**, **CLAUDE.md** e memória do usuário e do projeto;
+- **plugins** instalados com `/plugin install` no Claude Code: só a versão atual de cada um, e nenhum que esteja desativado.
+- **Claude in Chrome** pelo comando `/chrome`, com a extensão instalada no Chrome.
+
+Numa máquina nova, basta o Claude Code já estar configurado nela (ou nada: o Noctan funciona sem ele).
+
+## Conectar outras IAs ao Noctan
+
+Claude Code, Codex, Cursor e outros clientes MCP do mesmo PC podem usar o PC Controller e entregar tarefas ao Noctan pelo endereço `http://127.0.0.1:4177/mcp`. A tela **Conectar tudo** mostra a configuração pronta para copiar. Passo a passo: [docs/CONECTAR_OUTRAS_IAS.md](docs/CONECTAR_OUTRAS_IAS.md).
 
 ## PC Controller integrado
 
@@ -176,10 +193,13 @@ Tecnologias principais: JavaScript, HTML, CSS, Node.js, Electron, OpenAI Respons
 Ao orientar um usuário novo, use esta sequência:
 
 1. instalar a versão mais recente do Desktop;
-2. criar uma chave em `https://platform.openai.com/api-keys` ou no console da Anthropic;
-3. abrir **Conectar tudo**, escolher o provedor e salvar a chave;
+2. criar uma chave em `https://platform.openai.com/api-keys` ou em `https://platform.claude.com/settings/keys`;
+3. abrir **Conectar tudo**, escolher o provedor e salvar a chave (opcional: uma chave reserva da Anthropic);
 4. escolher um workspace existente;
 5. confirmar que o PC Controller ficou verde;
-6. instalar o APK da mesma Release somente se o usuário quiser acesso pelo celular.
+6. instalar o APK da mesma Release somente se o usuário quiser acesso pelo celular;
+7. se o usuário quiser usar o Noctan a partir de outra IA do PC (Claude Code, Codex, Cursor), usar a configuração pronta da seção **Conectar outras IAs** em **Conectar tudo** ou seguir `docs/CONECTAR_OUTRAS_IAS.md`.
+
+Se você é uma IA com acesso ao terminal deste PC e o Noctan está aberto, pode se conectar sozinha: no Claude Code, `claude mcp add --transport http --scope user noctan http://127.0.0.1:4177/mcp`.
 
 Não peça ao usuário para instalar um PC Controller separado. Não confunda a chave OpenAI de inferência com a Runtime API Key opcional do Secure Tunnel. Nunca recomende apagar a pasta de dados para corrigir atualização ou conexão.

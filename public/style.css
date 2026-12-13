@@ -863,6 +863,15 @@ h1 {
 .oauthNote span {
   color: #858585;
 }
+.otherAis .snippetLabel {
+  color: #c9c9c9;
+  margin-top: 6px;
+}
+.otherAis .codeBlock pre {
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 .error {
   color: #ef9a86;
   background: #351d18;

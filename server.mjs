@@ -12,6 +12,7 @@ import { embeddedPcControllerDefinition, withEmbeddedPcController } from "./embe
 import { createNoctanMcpServer } from "./noctan-mcp.mjs";
 import { answeredQuestionsMarkdown } from "./question-record.mjs";
 import { importGeneratedImages } from "./generated-images.mjs";
+import { resolvePluginPaths } from "./plugin-paths.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
 const BASE = dirname(fileURLToPath(import.meta.url));
@@ -952,10 +953,9 @@ async function runAgent(req, res) {
       extraArgs: { chrome: null },
     };
     if (s.claudeSessionId) opts.resume = s.claudeSessionId;
-    if (config.pluginPaths.length)
-      opts.plugins = config.pluginPaths
-        .filter(existsSync)
-        .map((path) => ({ type: "local", path }));
+    const pluginPaths = resolvePluginPaths({ claudeDir: join(homedir(), ".claude"), workspace: config.workspace, configured: config.pluginPaths });
+    if (pluginPaths.length)
+      opts.plugins = pluginPaths.map((path) => ({ type: "local", path }));
     opts.mcpServers = await runtimeMcpServers();
     opts.canUseTool = async (toolName, input) => {
       if (ctrl.signal.aborted)
@@ -1306,18 +1306,6 @@ async function mergeMcpConfigs(paths) {
 async function runtimeMcpServers() {
   return withEmbeddedPcController(await mergeMcpConfigs(config.mcpConfigPaths));
 }
-async function findPluginPaths(root, depth = 0) {
-  if (!root || depth > 5 || !existsSync(root)) return [];
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-  if (entries.some((entry) => entry.isFile() && entry.name === "plugin.json"))
-    return [root];
-  const nested = await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => findPluginPaths(join(root, entry.name), depth + 1)),
-  );
-  return nested.flat();
-}
 async function discover() {
   const home = homedir(),
     claude = join(home, ".claude");
@@ -1349,7 +1337,7 @@ async function discover() {
       join(config.workspace || BASE, ".mcp.json"),
     ].filter(existsSync),
     pluginRoot: existsSync(pluginRoot) ? pluginRoot : null,
-    pluginPaths: await findPluginPaths(join(pluginRoot, "cache")),
+    pluginPaths: resolvePluginPaths({ claudeDir: claude, workspace: config.workspace }),
     workspaceExists: Boolean(config.workspace && existsSync(config.workspace)),
     vaultExists: Boolean(config.vault && existsSync(config.vault)),
     apiKeyConfigured: Boolean(
