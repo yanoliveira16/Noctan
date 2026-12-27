@@ -82,3 +82,37 @@ test('Escape closes the dialog, stops pending poll and restores focus', async ()
   assert.equal(f.ticks[0],null);
   assert.equal(f.doc.activeElement.id,'connectorsBtn');
 });
+test('revocation warning remains visible after local disconnection and status refresh', async () => {
+  const f = fixture([{status:'connected'}, {status:'disconnected', code:'revocation-warning', message:'secret-do-not-render'}, {status:'disconnected'}]);
+  f.view.show(); await flushed();
+  await f.view.update('disconnect');
+  assert.equal(f.$('relayStatus').textContent,'Desconectado');
+  assert.match(f.$('relayDetails').textContent,/não confirmou a revogação/);
+  assert.equal(f.$('relayDisconnect').hidden,false);
+  assert.equal(f.$('relayConnect').hidden,true);
+  assert.doesNotMatch(f.$('relayDetails').textContent,/secret-do-not-render/);
+  await f.view.update();
+  assert.match(f.$('relayDetails').textContent,/não confirmou a revogação/);
+});
+test('local credential removal failure shows retry and blocks reconnect until cleanup', async () => {
+  const f = fixture([{status:'connected'}, {ok:false, json:async()=>({status:'error', code:'local-delete-failed',error:'secret-do-not-render'})}, {status:'disconnected'}]);
+  f.view.show(); await flushed();
+  await f.view.update('disconnect');
+  assert.equal(f.$('relayStatus').textContent,'Erro');
+  assert.equal(f.$('relayDisconnect').hidden,false);
+  assert.equal(f.$('relayDisconnect').disabled,false);
+  assert.equal(f.$('relayConnect').hidden,true);
+  assert.match(f.$('relayDetails').textContent,/não foi possível remover a credencial local/i);
+  assert.doesNotMatch(f.$('relayDetails').textContent,/secret-do-not-render/);
+  await f.view.update('disconnect');
+  assert.equal(f.$('relayStatus').textContent,'Desconectado');
+  assert.equal(f.$('relayDisconnect').hidden,true);
+  assert.equal(f.$('relayConnect').hidden,false);
+});
+test('generic backend error leaves a retry disconnect action without rendering raw response', async () => {
+  const f = fixture([{status:'error', message:'secret', code:'unknown-code'}]);
+  f.view.show(); await flushed();
+  assert.equal(f.$('relayDisconnect').hidden,false);
+  assert.equal(f.$('relayDisconnect').textContent,'Tentar desconectar');
+  assert.doesNotMatch(f.$('relayDetails').textContent,/secret|unknown-code/);
+});
