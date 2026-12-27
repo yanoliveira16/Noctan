@@ -1041,6 +1041,7 @@ function approval(a) {
     ["Bypass all permissions", true, true, true],
     ["Negar", false, false, false],
   ]) {
+    if (a.individual === true && (allowAll || bypassAll)) continue;
     const b = document.createElement("button");
     b.textContent = name;
     b.onclick = () => approve(a.id, allow, allowAll, bypassAll).catch((e) => note(e.message));

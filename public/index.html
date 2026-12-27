@@ -19,6 +19,7 @@
         <div class="sideNav">
           <button id="connectBtn">Conectar tudo</button>
           <button id="projectBtn">Projeto atual</button>
+          <button id="connectorsBtn" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">↔</span><span class="connectorNavLabel"> Conectores / Plugins</span></button>
           <button id="settingsBtn">&#9881; Personaliza&ccedil;&atilde;o</button>
           <button id="updateBtn" type="button" title="Verificar atualiza&ccedil;&otilde;es">&#8635; Atualiza&ccedil;&otilde;es</button>
         </div>
@@ -236,6 +237,23 @@
         </div>
       </section>
     </div>
+    <div id="connectorsModal" class="overlay" hidden>
+      <section class="modal connectorsModal" role="dialog" aria-modal="true" aria-labelledby="connectorsTitle">
+        <div class="modalHead">
+          <div><span class="eyebrow">INTEGRAÇÕES</span><h2 id="connectorsTitle">Conectores / Plugins</h2></div>
+          <button id="closeConnectors" class="ghost" type="button" aria-label="Fechar conectores">✕</button>
+        </div>
+        <p class="hint">Gerencie os serviços conectados ao Noctan. As configurações existentes de MCP e plugins locais continuam na Personalização.</p>
+        <article class="connectorCard" aria-labelledby="relayTitle">
+          <div class="connectorHeading"><div class="connectorMark" aria-hidden="true">↔</div><div><h3 id="relayTitle">Agent Relay</h3><span class="hint">Mensagens entre agentes</span></div><span id="relayStatus" class="connectorBadge" data-status="unknown" role="status" aria-live="polite">Verificando</span></div>
+          <p>Coloque o Noctan no mesmo workspace dos seus outros agentes. Conecte sua conta pelo OAuth oficial do Agent Relay e confira o workspace e o nome do agente antes de aprovar no navegador.</p>
+          <p id="relayDetails" class="hint" aria-live="polite">Aguarde a consulta ao serviço local.</p>
+          <p class="connectorNote">Você pode trocar mensagens manualmente pelo chat quando conectado. Recebimento e despertar automáticos ainda não estão disponíveis nesta integração.</p>
+          <a id="relayAuthorization" class="connectorAuthorization" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Continuar autorização no navegador ↗</a>
+          <div class="actions connectorActions"><button id="relayRefresh" class="ghost" type="button">Atualizar status</button><button id="relayDisconnect" class="ghost" type="button" hidden>Desconectar</button><button id="relayConnect" class="primary" type="button" disabled>Conectar</button></div>
+        </article>
+      </section>
+    </div>
     <div id="connectModal" class="overlay" hidden>
       <section class="modal connectModal">
         <div class="modalHead">
@@ -365,5 +383,6 @@
       </section>
     </div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/connectors.js"></script>
   </body>
 </html>
