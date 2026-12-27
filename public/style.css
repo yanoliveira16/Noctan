@@ -984,6 +984,16 @@ h1 {
 }
 .modelPopover {
   right: 56px;
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
+}
+.openaiModels { max-height: 225px; overflow-y: auto; }
+.openaiModels .choice span { overflow-wrap: anywhere; text-align: left; }
+#openaiModelsStatus { display: block; margin: 6px 4px; color: #b7b7b7; }
+.customOpenaiModel { display: flex; gap: 4px; margin-top: 5px; }
+.customOpenaiModel input {
+  flex: 1; min-width: 0; border: 1px solid #555; background: #292929;
+  color: #eee; border-radius: 5px; padding: 5px;
 }
 .usagePopover {
   right: 12px;
