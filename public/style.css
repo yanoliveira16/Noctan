@@ -1204,3 +1204,26 @@ h1 {
 .messageAttachmentGallery{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
 .messageAttachmentGallery img{width:92px;height:92px;object-fit:cover;border-radius:9px;border:1px solid #444;cursor:zoom-in;background:#111}
 .messageAttachmentGallery img:hover{border-color:#767676}
+
+/* Connectors: isolated from Personalização, sessions and provider settings. */
+.connectorsModal { width: min(650px, 100%); }
+.connectorCard { background: #202020; border: 1px solid #363636; border-radius: 12px; padding: 18px; margin-top: 16px; }
+.connectorHeading { display:flex; align-items:center; flex-wrap:wrap; gap: 12px; }
+.connectorMark { display:grid; place-items:center; width:42px; height:42px; border-radius:10px; background:#342c1a; color:#e5b84b; font-size:24px; }
+.connectorHeading h3 { margin:0; font-size: 16px; }
+.connectorBadge { margin-left:auto; border: 1px solid #464646; border-radius: 999px; color:#b8b8b8; padding:5px 10px; font-size:11px; white-space:nowrap; }
+.connectorBadge[data-status="connected"] { color:#79d79b; border-color:#3b7950; }
+.connectorBadge[data-status="connecting"] { color:#efd07a; border-color:#776541; }
+.connectorBadge[data-status="error"] { color:#ffb2aa; border-color:#8c534e; }
+.connectorCard > p { font-size:13px; line-height:1.6; }
+.connectorCard > .hint { font-size:12px; }
+.connectorNote { background:#181818; border-left:2px solid #a18543; padding:9px 11px; border-radius:4px; color:#c4c4c4; }
+.connectorAuthorization { display:inline-block; color:#e7bc54; padding:9px 0; font-size:13px; }
+.connectorActions { flex-wrap:wrap; }
+@media (max-width: 760px) {
+  .sideNav #connectorsBtn { display:block; text-align:center; font-size:20px; padding:6px; }
+  .connectorNavLabel { display:none; }
+  .connectorCard { padding:14px; }
+  .connectorBadge { margin-left:0; }
+  .connectorActions > button { flex:1 1 auto; }
+}
