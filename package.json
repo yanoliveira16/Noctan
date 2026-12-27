@@ -47,6 +47,7 @@
       "embedded-pc-controller.mjs",
       "openai-provider.mjs",
       "openai-model-catalog.mjs",
+      "agent-relay-connector.mjs",
       "mcp-client.mjs",
       "tunnel-manager.mjs",
       "noctan-tunnel-profile.mjs",
