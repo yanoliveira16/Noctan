@@ -5,7 +5,8 @@ import { join, resolve, dirname, basename } from "node:path";
 import { homedir, platform } from "node:os";
 import { randomUUID } from "node:crypto";
 import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mjs";
-import { saveApiKey, loadApiKey, removeApiKey } from "./secure-key.mjs";
+import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
+import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME } from "./agent-relay-connector.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
 import { embeddedPcControllerDefinition, withEmbeddedPcController } from "./embedded-pc-controller.mjs";
@@ -41,6 +42,18 @@ const openaiCatalog = createModelCatalog();
 const TUNNEL_SECRET_FILE = join(DATA, "tunnel-runtime-key.dpapi");
 const HOST = "127.0.0.1",
   PORT = Number(process.env.PORT || 4177);
+const relaySecretFile = join(DATA, "agent-relay-oauth.dpapi");
+const agentRelay = createAgentRelay({ port: PORT, store: {
+  load: () => loadSecret(relaySecretFile),
+  save: (value) => saveSecret(value, relaySecretFile),
+  remove: () => removeApiKey(relaySecretFile),
+} });
+function relayDefinition() {
+  const definition = agentRelay.definition();
+  return definition ? { [RELAY_SERVER_NAME]: definition } : {};
+}
+const relayTool = name => String(name || "").startsWith(RELAY_SERVER_NAME + "__") ||
+  String(name || "").startsWith("mcp__" + RELAY_SERVER_NAME + "__");
 const defaults = {
   provider: "anthropic",
   workspace: "",
@@ -884,7 +897,7 @@ async function runAgent(req, res) {
       const { runOpenAI } = await import("./openai-provider.mjs");
       const askApproval = async (toolName, input) => {
         if (ctrl.signal.aborted) return false;
-        if (config.bypassAllPermissions || active.get(id)?.autoApproveAll) return true;
+        if (!relayTool(toolName) && (config.bypassAllPermissions || active.get(id)?.autoApproveAll)) return true;
         const aid = randomUUID();
         send(res, "approval", { id: aid, tool: toolName, input: redact(input) });
         return await new Promise((resolve) => {
@@ -913,7 +926,7 @@ async function runAgent(req, res) {
           config.systemInstructions +
           `\nWorkspace local: ${config.workspace}. Vault: ${config.vault || "não configurado"}. Use as ferramentas MCP disponíveis quando necessário. Nunca revele segredos.`,
         mcpConfigPaths: config.mcpConfigPaths,
-        mcpServers: { "pc-controller": embeddedPcControllerDefinition() },
+        mcpServers: { "pc-controller": embeddedPcControllerDefinition(), ...relayDefinition() },
         signal: ctrl.signal,
         approve: askApproval,
         onTool: (name, input) =>
@@ -992,7 +1005,7 @@ async function runAgent(req, res) {
           });
         });
       }
-      if (config.bypassAllPermissions || active.get(id)?.autoApproveAll)
+      if (!relayTool(toolName) && (config.bypassAllPermissions || active.get(id)?.autoApproveAll))
         return { behavior: "allow", updatedInput: input };
       const aid = randomUUID();
       send(res, "approval", { id: aid, tool: toolName, input: redact(input) });
@@ -1306,7 +1319,7 @@ async function mergeMcpConfigs(paths) {
   return all;
 }
 async function runtimeMcpServers() {
-  return withEmbeddedPcController(await mergeMcpConfigs(config.mcpConfigPaths));
+  return { ...withEmbeddedPcController(await mergeMcpConfigs(config.mcpConfigPaths)), ...relayDefinition() };
 }
 async function discover() {
   const home = homedir(),
@@ -1373,6 +1386,7 @@ async function staticFile(res, path) {
   const files = {
     "/": "index.html",
     "/app.js": "app.js",
+    "/connectors.js": "connectors.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1501,6 +1515,45 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname;
+    if (path.startsWith("/api/connectors/agent-relay/")) {
+      const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+      const trusted = [`${HOST}:${PORT}`, `localhost:${PORT}`].includes(String(req.headers.host));
+      if (!local || !trusted) return json(res, 403, { error: "Origem não autorizada" });
+      if (path === RELAY_PROXY_PATH) {
+        if (req.headers.origin || !agentRelay.acceptsProxy(req.headers.authorization))
+          return json(res, 403, { error: "Conexão não autorizada" });
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        let proxy;
+        try {
+          proxy = await agentRelay.proxyServer();
+          await proxy.connect(transport);
+          await transport.handleRequest(req, res);
+        } catch {
+          if (!res.headersSent) return json(res, 502, { error: "Agent Relay indisponível" });
+        } finally { await proxy?.close().catch(() => {}); await transport.close().catch(() => {}); }
+        return;
+      }
+      // OAuth browser navigation is separate from JSON mutating endpoints. Never
+      // reflect query parameters or the authorization code into the response.
+      if (req.method === "GET" && path === "/api/connectors/agent-relay/callback") {
+        await agentRelay.callback(url.searchParams).catch(() => false);
+        res.writeHead(303, { location: "/api/connectors/agent-relay/complete", "cache-control": "no-store", "referrer-policy": "no-referrer" });
+        return res.end();
+      }
+      if (req.method === "GET" && path === "/api/connectors/agent-relay/complete") {
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" });
+        return res.end("Volte ao Noctan para conferir o estado da conexão com Agent Relay.");
+      }
+      const origin = req.headers.origin;
+      if (origin && ![`http://${HOST}:${PORT}`, `http://localhost:${PORT}`].includes(origin))
+        return json(res, 403, { error: "Origem não autorizada" });
+      if (req.method === "GET" && path === "/api/connectors/agent-relay/status") return json(res, 200, agentRelay.status());
+      if (req.method === "POST" && /^application\/json(?:;|$)/i.test(String(req.headers["content-type"] || "")) && req.headers["sec-fetch-site"] !== "cross-site") {
+        if (path === "/api/connectors/agent-relay/connect") return json(res, 200, await agentRelay.connect());
+        if (path === "/api/connectors/agent-relay/disconnect") return json(res, 200, await agentRelay.disconnect());
+      }
+      return json(res, 404, { error: "Rota não encontrada" });
+    }
     if (path === "/mcp") {
       // Agora o /mcp executa ferramentas do PC: só o túnel local entra. Navegador (Origin) e DNS rebinding (Host) ficam fora.
       if (req.headers.origin || ![`${HOST}:${PORT}`, `localhost:${PORT}`].includes(String(req.headers.host)))
@@ -1527,7 +1580,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
@@ -1893,6 +1946,7 @@ async function recoverInterruptedSessionsForThisBoot() {
 }
 server.listen(PORT, HOST, () => {
   console.log(`Noctan disponível em http://${HOST}:${PORT}`);
+  agentRelay.restore().catch(() => {});
   setTimeout(() => recoverInterruptedSessionsForThisBoot().catch(() => {}), 350);
 });
 const { WebSocketServer } = await import("ws");
