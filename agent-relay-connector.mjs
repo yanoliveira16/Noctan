@@ -20,6 +20,47 @@ export const RELAY_PROXY_PATH = "/api/connectors/agent-relay/mcp";
 export const RELAY_SERVER_NAME = "agent_relay";
 const FLOW_MS = 10 * 60_000;
 
+// Same guard used by HTTP routes and tests. OAuth callback is a browser
+// navigation from Agent Relay and is authenticated by one-use state + issuer.
+export function relayRequestAllowed(req, port, kind) {
+  const h = req.headers || {};
+  const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket?.remoteAddress);
+  const hosts = ["127.0.0.1:" + port, "localhost:" + port];
+  if (!local || !hosts.includes(String(h.host))) return false;
+  if (kind === "proxy") return !h.origin;
+  if (kind === "callback") return req.method === "GET";
+  if (h.origin && !hosts.map(host => "http://" + host).includes(h.origin)) return false;
+  if (h["sec-fetch-site"] === "cross-site") return false;
+  return req.method !== "POST" || /^application\/json(?:;|$)/i.test(String(h["content-type"] || ""));
+}
+
+// Bulk approvals can never consume an individual Relay permission, even if
+// another permission from the same session is answered while it is pending.
+export async function decideApproval({ approvals, active, input, persistBypass }) {
+  const a = approvals.get(input.id);
+  if (!a) return { status: 404, body: { error: "Aprovação não encontrada ou expirada" } };
+  const allow = input.allow === true;
+  const bulk = allow && (input.allowAll === true || input.bypassAll === true);
+  if (a.individual === true && bulk)
+    return { status: 409, body: { error: "Esta ferramenta exige aprovação individual." } };
+  const bypassAll = bulk && input.bypassAll === true;
+  if (bypassAll) await persistBypass();
+  if (approvals.get(input.id) !== a)
+    return { status: 404, body: { error: "Aprovação não encontrada ou expirada" } };
+  if (bulk) {
+    const run = active.get(a.sessionId);
+    if (run) run.autoApproveAll = true;
+  }
+  a.decide(allow, input.answers);
+  if (bulk) {
+    for (const [id, pending] of approvals) {
+      if (id !== input.id && pending.sessionId === a.sessionId && pending.individual !== true)
+        pending.decide(true);
+    }
+  }
+  return { status: 200, body: { ok: true, allowAll: bulk && input.allowAll === true, bypassAll } };
+}
+
 function sameSecret(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -80,11 +121,12 @@ function localUrl(port, path) { return "http://127.0.0.1:" + port + path; }
 
 export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, now = Date.now }) {
   let current = null, operation = null, disconnecting = null, generation = 0, writes = Promise.resolve();
-  let status = "disconnected", message = "", capability = null;
+  let status = "disconnected", message = "", code = "", capability = null;
+  const pendingRevocations = [];
   const fetch = safeFetch(fetchImpl);
-  const snapshot = () => ({ status, ...(message ? { message } : {}),
+  const snapshot = () => ({ status, ...(message ? { message } : {}), ...(code ? { code } : {}),
     ...(status === "connected" ? { tools: [...current.tools.keys()].map(name => ({ name })) } : {}) });
-  const fail = (reason) => { status = "error"; message = reason; capability = null; return snapshot(); };
+  const fail = (reason, errorCode = "connector-error") => { status = "error"; message = reason; code = errorCode; capability = null; return snapshot(); };
   function ensure(record) {
     if (current !== record || record.generation !== generation) throw Error("Conexão encerrada.");
   }
@@ -106,6 +148,20 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
       if (!response.ok) throw Error("Revogação não confirmada.");
     }));
     return revoked.every(x => x.status === "fulfilled");
+  }
+  function queueRevoke(info, tokens) {
+    if (safeCredentials(info, tokens) && !pendingRevocations.some(item => item.tokens.access_token === tokens.access_token))
+      pendingRevocations.push({ info, tokens });
+  }
+  async function retryRevocations() {
+    // Failed revocations are kept only in memory, never in protected storage.
+    for (const item of [...pendingRevocations]) {
+      if (await revokeTokens(item.info, item.tokens)) {
+        const index = pendingRevocations.indexOf(item);
+        if (index >= 0) pendingRevocations.splice(index, 1);
+      }
+    }
+    return pendingRevocations.length === 0;
   }
   async function readStored(record) {
     const raw = await store.load();
@@ -140,7 +196,12 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
       async saveTokens(tokens) {
         if (!safeCredentials(record.info, tokens)) throw Error("Escopo OAuth inesperado.");
         if (current !== record || record.generation !== generation) {
-          await revokeTokens(record.info, tokens);
+          if (!await revokeTokens(record.info, tokens)) {
+            queueRevoke(record.info, tokens);
+            if (!current && status === "disconnected") {
+              code = "revocation-warning"; message = "Desconectado localmente; revogação remota não confirmada.";
+            }
+          }
           throw Error("Conexão encerrada.");
         }
         record.tokens = tokens;
@@ -217,12 +278,13 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
     record.tools = new Map(all.map(t => [t.name, t]));
     record.state = null; record.verifier = null; record.url = null; record.allowBrowser = false;
     capability = randomBytes(32).toString("base64url");
-    status = "connected"; message = "";
+    status = "connected"; message = ""; code = "";
     record.client.onclose = () => { if (current === record && status === "connected") fail("Conexão com Agent Relay encerrada. Conecte novamente."); };
     return snapshot();
   }
   async function begin(allowBrowser) {
     if (disconnecting) await disconnecting;
+    if (code === "local-delete-failed" || code === "revocation-warning") return snapshot();
     if (status === "connected") return snapshot();
     if (status === "connecting" && current?.url && current.expires > now())
       return allowBrowser ? { ...snapshot(), authorizationUrl: current.url } : snapshot();
@@ -230,7 +292,7 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
     const old = current;
     generation++;
     const record = makeRecord(allowBrowser);
-    current = record; capability = null; status = "connecting"; message = "";
+    current = record; capability = null; status = "connecting"; message = ""; code = "";
     const run = (async () => {
       try {
         await closeRecord(old);
@@ -319,7 +381,7 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
     async disconnect() {
       if (disconnecting) return disconnecting;
       const record = current;
-      generation++; current = null; capability = null; operation = null; status = "disconnected"; message = "";
+      generation++; current = null; capability = null; operation = null; status = "disconnected"; message = ""; code = "";
       const run = (async () => {
         let tokens = record?.tokens, info = record?.info;
         try {
@@ -332,9 +394,17 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
             } catch {}
           }
           await store.remove();
-        } catch { return fail("Não foi possível apagar a autorização local. Reinicie e tente desconectar novamente."); }
+        } catch {
+          queueRevoke(info, tokens);
+          await closeRecord(record);
+          await retryRevocations();
+          return fail("Não foi possível apagar a autorização local. Tente desconectar novamente.", "local-delete-failed");
+        }
         await closeRecord(record);
-        if (!await revokeTokens(info, tokens)) message = "Desconectado localmente; revogação remota não confirmada.";
+        queueRevoke(info, tokens);
+        if (!await retryRevocations()) {
+          code = "revocation-warning"; message = "Desconectado localmente; revogação remota não confirmada.";
+        }
         return snapshot();
       })();
       disconnecting = run;

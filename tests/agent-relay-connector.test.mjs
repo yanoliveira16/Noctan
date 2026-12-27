@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createAgentRelay, RELAY_RESOURCE } from "../agent-relay-connector.mjs";
+import { createAgentRelay, RELAY_RESOURCE, relayRequestAllowed, decideApproval } from "../agent-relay-connector.mjs";
 
 const ISSUER="https://agentrelay.com/cloud";
 const PRM=ISSUER+"/.well-known/oauth-protected-resource/cloud/api/v1/mcp/shared-sessions";
@@ -17,7 +17,7 @@ const METADATA={
 const resource={resource:RELAY_RESOURCE,authorization_servers:[ISSUER],scopes_supported:["relay:mcp","relay:agents"]};
 const challenge='Bearer realm="Relay", resource_metadata="'+PRM+'", scope="relay:mcp"';
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json",...headers}});
-function fixture({badIssuer=false,failRevoke=false,clock=()=>Date.now()}={}) {
+function fixture({badIssuer=false,failRevoke=false,failDelete=false,clock=()=>Date.now()}={}) {
  let storage=null, authUrl, token="fake-access", calls=[];
  const fetchImpl=async(input,init={})=>{
    const url=new URL(input instanceof Request? input.url:input);
@@ -57,7 +57,7 @@ function fixture({badIssuer=false,failRevoke=false,clock=()=>Date.now()}={}) {
    assert.ok(result,"unexpected "+msg.method);
    return json({jsonrpc:"2.0",id:msg.id,result});
  };
- const store={load:async()=>storage,save:async s=>{storage=s},remove:async()=>{storage=null}};
+ const store={load:async()=>storage,save:async s=>{storage=s},remove:async()=>{if(failDelete) throw Error("locked"); storage=null}};
  const newRelay=()=>createAgentRelay({port:4177,store,fetchImpl,now:clock});
  const relay=newRelay();
  const begin=async()=>{
@@ -69,7 +69,7 @@ function fixture({badIssuer=false,failRevoke=false,clock=()=>Date.now()}={}) {
    assert.equal(authUrl.searchParams.get("code_challenge_method"),"S256");
    return new URLSearchParams({state:authUrl.searchParams.get("state"),iss:ISSUER,code:"fake-code"});
  };
- return {relay,begin,newRelay,calls,storage:()=>storage,expire:()=>{token="fake-access-renewed"}};
+ return {relay,begin,newRelay,calls,storage:()=>storage,expire:()=>{token="fake-access-renewed"},allowRevoke:()=>{failRevoke=false},allowDelete:()=>{failDelete=false}};
 }
 test("actual SDK DCR, PKCE and handshake, scoped proxy tool and revoke",async()=>{
  const f=fixture(); const cb=await f.begin();
@@ -132,8 +132,50 @@ test("revocation failure reports local disconnect and deletes credentials",async
  const f=fixture({failRevoke:true});await f.relay.callback(await f.begin());
  const out=await f.relay.disconnect();assert.equal(out.status,"disconnected");
  assert.match(out.message,/revogação remota/);assert.equal(f.storage(),null);
+ assert.equal(out.code,"revocation-warning"); assert.equal(f.relay.status().code,"revocation-warning");
+ assert.equal((await f.relay.connect()).code,"revocation-warning");
+ f.allowRevoke(); const retry=await f.relay.disconnect(); assert.equal(retry.status,"disconnected"); assert.equal(retry.code,undefined);
 });
 
+test("local-delete failure is explicit, blocks reconnect, and retry clears protected file",async()=>{
+ const f=fixture({failDelete:true}); await f.relay.callback(await f.begin());
+ const cap=f.relay.definition().headers.Authorization;
+ const failed=await f.relay.disconnect(); assert.equal(failed.status,"error"); assert.equal(failed.code,"local-delete-failed");
+ assert.equal(f.relay.status().code,"local-delete-failed"); assert.equal(f.relay.acceptsProxy(cap),false);
+ assert.ok(f.storage()); assert.equal((await f.relay.connect()).code,"local-delete-failed");
+ f.allowDelete();const retry=await f.relay.disconnect();assert.equal(retry.status,"disconnected");
+ assert.equal(retry.code,undefined);assert.equal(f.storage(),null);
+});
+test("external Origin, rebinding, remote addresses and unsafe POST are rejected; callback is state-bound",()=>{
+ const req=(headers={},method="POST",address="127.0.0.1")=>({method,socket:{remoteAddress:address},headers:{host:"127.0.0.1:4177","content-type":"application/json",...headers}});
+ assert.equal(relayRequestAllowed(req({origin:"https://evil.invalid"}),4177,"api"),false);
+ assert.equal(relayRequestAllowed(req({host:"rebinding.invalid:4177"}),4177,"api"),false);
+ assert.equal(relayRequestAllowed(req({},"POST","10.0.0.1"),4177,"api"),false);
+ assert.equal(relayRequestAllowed(req({"sec-fetch-site":"cross-site"}),4177,"api"),false);
+ assert.equal(relayRequestAllowed(req({"content-type":"text/plain"}),4177,"api"),false);
+ assert.equal(relayRequestAllowed(req({origin:"http://127.0.0.1:4177"}),4177,"proxy"),false);
+ assert.equal(relayRequestAllowed(req({origin:"http://127.0.0.1:4177"}),4177,"api"),true);
+ assert.equal(relayRequestAllowed(req({}),4177,"proxy"),true);
+ assert.equal(relayRequestAllowed(req({origin:"https://agentrelay.com"},"GET"),4177,"callback"),true);
+ assert.equal(relayRequestAllowed(req({origin:"https://agentrelay.com"},"POST"),4177,"callback"),false);
+});
+test("same-session concurrent general and Relay approvals never let Allow All approve Relay",async()=>{
+ const approvals=new Map(), active=new Map([["session",{}]]);
+ const decisions=[];let persisted=0;
+ function add(id,individual,sessionId="session"){approvals.set(id,{individual,sessionId,decide(allow){decisions.push([id,allow]);approvals.delete(id)}})}
+ add("relay",true);add("general",false);add("second-general",false);add("different",false,"other");
+ const attempt=await decideApproval({approvals,active,input:{id:"relay",allow:true,bypassAll:true},persistBypass:async()=>persisted++});
+ assert.equal(attempt.status,409); assert.equal(persisted,0); assert.equal(approvals.has("relay"),true);
+ const out=await decideApproval({approvals,active,input:{id:"general",allow:true,allowAll:true},persistBypass:async()=>persisted++});
+ assert.equal(out.status,200); assert.equal(active.get("session").autoApproveAll,true);
+ assert.deepEqual(decisions,[["general",true],["second-general",true]]);
+ assert.equal(approvals.has("relay"),true);assert.equal(approvals.has("different"),true);
+ const single=await decideApproval({approvals,active,input:{id:"relay",allow:true},persistBypass:async()=>persisted++});
+ assert.equal(single.status,200);assert.deepEqual(decisions.at(-1),["relay",true]);assert.equal(approvals.has("relay"),false);
+ add("relay2",true);add("general2",false);
+ await decideApproval({approvals,active,input:{id:"general2",allow:true,bypassAll:true},persistBypass:async()=>persisted++});
+ assert.equal(persisted,1);assert.equal(approvals.has("relay2"),true);
+});
 // Route/library wiring contract; tested as source because full Noctan server spawns native helpers.
 import { readFileSync } from "node:fs";
 test("Noctan serves the UI and both providers use only scoped relay proxy; package includes connector",()=>{
@@ -144,6 +186,9 @@ test("Noctan serves the UI and both providers use only scoped relay proxy; packa
  assert.ok(server.includes('...relayDefinition()'));
  assert.equal(server.split("!relayTool(toolName)").length-1,2);
  assert.ok(server.includes("agentRelay.acceptsProxy(req.headers.authorization)"));
+ assert.ok(server.includes("relayRequestAllowed(req, PORT, kind)"));
+ assert.ok(server.includes("await decideApproval({ approvals, active"));
+ assert.equal(server.split("sessionId: id, individual,").length-1,2);
  assert.ok(server.includes("saveSecret(value, relaySecretFile)"));
  assert.ok(server.includes('agentRelay.callback(url.searchParams)'));
 });
