@@ -6,6 +6,15 @@ const LABELS = {
   error: ['Erro', 'Não foi possível confirmar a conexão. Atualize o status ou tente conectar novamente.'],
   unknown: ['Verificando', 'Aguarde a consulta ao serviço local.'],
 };
+// Only known structured codes are rendered. Never display server-supplied
+// message/error text: an OAuth failure may accidentally contain credentials.
+const WARNINGS = {
+  'revocation-warning': 'O Noctan removeu a conexão local, mas o Agent Relay não confirmou a revogação. Revogue a conexão antiga nas configurações da sua conta Agent Relay.',
+  'local-delete-failed': 'Não foi possível remover a credencial local do Agent Relay. Tente desconectar novamente antes de iniciar outra conexão.',
+};
+function warningCode(data) {
+  return Object.hasOwn(WARNINGS, data?.code) ? data.code : null;
+}
 
 export function connectorStatus(data) {
   const status = data?.status ?? data?.state;
@@ -30,36 +39,44 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
   const open = $('connectorsBtn'), close = $('closeConnectors');
   const refreshButton = $('relayRefresh'), connectButton = $('relayConnect'), disconnectButton = $('relayDisconnect');
   const authorization = $('relayAuthorization'), badge = $('relayStatus'), details = $('relayDetails');
-  let timer = null, busy = false, version = 0, status = 'unknown';
+  let timer = null, busy = false, version = 0, status = 'unknown', warning = null;
   function clearAuthorization() {
     authorization.hidden = true;
     authorization.removeAttribute('href');
   }
-  function paint(next, message = null) {
+  function paint(next, message = null, code = null) {
     status = next;
+    warning = code;
     badge.dataset.status = next;
     badge.textContent = LABELS[next][0];
-    details.textContent = message || LABELS[next][1];
-    connectButton.hidden = next === 'connected' || next === 'connecting';
-    disconnectButton.hidden = next !== 'connected' && next !== 'connecting';
+    details.textContent = message || WARNINGS[code] || LABELS[next][1];
+    connectButton.hidden = next === 'connected' || next === 'connecting' || Boolean(code);
+    // A connection/error may still have a credential locally. Permit cleanup
+    // even when the backend cannot conclusively report a connected state.
+    disconnectButton.hidden = next !== 'connected' && next !== 'connecting' && next !== 'error' && !code;
+    disconnectButton.textContent = next === 'error' || code ? 'Tentar desconectar' : 'Desconectar';
     connectButton.disabled = disconnectButton.disabled = refreshButton.disabled = busy || next === 'unknown';
     if (next !== 'connecting') clearAuthorization();
   }
   async function api(suffix, method = 'GET') {
     const response = await requestFetch(`${BASE}/${suffix}`, { method, headers: { 'content-type': 'application/json' },
       ...(method === 'POST' ? { body: '{}' } : {}) });
-    if (!response.ok) throw Error('connector request failed');
-    return response.json();
+    const data = await response.json();
+    if (!response.ok && !warningCode(data)) throw Error('connector request failed');
+    return data;
   }
   async function update(action = 'status') {
     if (busy || panel.hidden) return;
     const v = ++version;
     busy = true;
-    paint(status);
+    paint(status, null, warning);
     try {
       const answer = await api(action, action === 'status' ? 'GET' : 'POST');
       if (v !== version || panel.hidden) return;
       const next = connectorStatus(answer);
+      // Preserve a known revocation warning during status-only refresh if an
+      // older backend omits the code. The server should persist it durably.
+      const code = warningCode(answer) || (action === 'status' && next === 'disconnected' && warning === 'revocation-warning' ? warning : null);
       if (action === 'connect' && next === 'connecting') {
         const url = officialAuthorizationUrl(answer.authorizationUrl);
         if (!url) { paint('error', 'Endereço de autorização ausente ou não reconhecido. Nenhuma página externa foi aberta.'); return; }
@@ -68,9 +85,11 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
         // The visible link is a fallback when a normal browser blocks the popup.
         try { openExternal(url); } catch {}
       }
-      paint(next);
+      paint(next, null, code);
     } catch {
-      if (v === version && !panel.hidden) paint('error', 'O serviço local do conector não respondeu. Atualize o status e tente novamente.');
+      if (v === version && !panel.hidden) {
+        paint('error', warning ? null : 'O serviço local do conector não respondeu. Atualize o status e tente novamente.', warning);
+      }
     } finally {
       if (v === version) {
         busy = false;
@@ -95,7 +114,7 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     if (!panel.hidden) return;
     panel.hidden = false;
     open.setAttribute('aria-expanded', 'true');
-    paint('unknown');
+    paint('unknown', null, warning);
     close.focus();
     void update();
     stopPolling();
