@@ -421,7 +421,7 @@ function updateCreditBalance() {
 function providerModel() {
   return state.provider === "openai"
     ? state.config.openaiModel || "gpt-5.4"
-    : state.config.anthropicModel || state.config.model || "sonnet";
+    : state.config.model || state.config.anthropicModel || "sonnet";
 }
 let openaiModelRequest = 0;
 function renderOpenaiModels(catalog = { models: [], status: "loading" }) {
@@ -469,6 +469,7 @@ async function loadOpenaiModels(force = false) {
   }
 }
 function updateProviderUI() {
+  show($("claudePicker"), state.provider === "anthropic");
   show($("openaiCatalog"), state.provider === "openai");
   if (state.provider === "openai" && !$("openaiModels").children.length) renderOpenaiModels();
   $("modelBtnLabel").textContent = modelLabel(providerModel());
@@ -791,15 +792,8 @@ function updateUsageIndicator(){
 function modelLabel(value) {
   if (value === "gpt-5.4") return "GPT-5.4";
   if (value === "gpt-5.4-mini") return "GPT-5.4 mini";
-  return value === "sonnet"
-    ? "Sonnet 5.5"
-    : value === "opus"
-      ? "Opus 5.5"
-      : value === "fable"
-        ? "Fable 5.1"
-        : value === "haiku"
-          ? "Haiku 5.5"
-          : value;
+  const choice = [...$("claudePicker").querySelectorAll("[data-model]")].find(button => button.dataset.model === value);
+  return choice?.querySelector("span").textContent || value;
 }
 function effortLabel(value) { return {low:"Baixo",medium:"M\u00e9dio",high:"Alto"}[value] || "M\u00e9dio"; }
 function updateUsagePopover(){
@@ -1578,12 +1572,21 @@ $("usageDot").onclick = (event) => {
 $("modelBtn").onclick = (event) => {
   event.stopPropagation();
   togglePopover("modelPopover");
+  if (!$("modelPopover").hidden && state.provider === "anthropic") $("customClaudeModel").value = providerModel();
   if (!$("modelPopover").hidden && state.provider === "openai") loadOpenaiModels();
 };
 $("modelPopover").onclick = (event) => {
   event.stopPropagation();
   const button = event.target.closest("[data-provider][data-model]");
   if (button) selectProviderModel(button.dataset.model, button.dataset.provider).catch(e => note(e.message));
+};
+$("chooseCustomClaudeModel").onclick = () => {
+  const id = $("customClaudeModel").value.trim();
+  if (!/^(?:claude-[a-z0-9][a-z0-9._-]{0,112}|opus|sonnet|haiku|fable)$/.test(id)) {
+    note("Informe um ID Claude válido ou escolha um modelo da lista.");
+    return;
+  }
+  selectProviderModel(id, "anthropic").catch(e => note(e.message));
 };
 $("refreshOpenaiModels").onclick = () => loadOpenaiModels(true);
 $("chooseCustomOpenaiModel").onclick = () => {
@@ -1762,7 +1765,8 @@ $("saveSettings").onclick = async () => {
       ...state.config,
       workspace: $("workspace").value,
       vault: $("vault").value,
-      model: $("model").value,
+      model: $("model").value.trim() || "sonnet",
+      anthropicModel: $("model").value.trim() || "sonnet",
       mcpConfigPaths: lines("mcp"),
       pluginPaths: lines("plugins"),
       additionalDirectories: lines("extra"),
