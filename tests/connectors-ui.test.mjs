@@ -116,3 +116,38 @@ test('generic backend error leaves a retry disconnect action without rendering r
   assert.equal(f.$('relayDisconnect').textContent,'Tentar desconectar');
   assert.doesNotMatch(f.$('relayDetails').textContent,/secret|unknown-code/);
 });
+
+
+test('Relay individual approval only permits or denies this call, general approvals keep all controls', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const begin = source.indexOf('function approval(a) {');
+  const end = source.indexOf('\n// Pergunta de múltipla escolha', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const pending = { children: [], append(el) { this.children.push(el); }, replaceChildren() { this.children = []; } };
+  const calls = [];
+  const approval = new Function('document', '$', 'approve', 'show', 'note',
+    source.slice(begin, end) + '\nreturn approval;')(
+    {createElement(tag) { return {tag}; }},
+    () => pending,
+    async (...args) => calls.push(args),
+    () => {},
+    () => {}
+  );
+  const buttons = () => pending.children.filter(el => el.tag === 'button');
+  approval({id:'relay-call',tool:'send_relay_message',input:{},individual:true});
+  assert.deepEqual(buttons().map(b=>b.textContent), ['Permitir','Negar']);
+  for (const button of buttons()) await button.onclick();
+  assert.deepEqual(calls.splice(0),[
+    ['relay-call',true,false,false], ['relay-call',false,false,false]
+  ]);
+  approval({id:'regular-call',tool:'Read',input:{},individual:false});
+  assert.deepEqual(buttons().map(b=>b.textContent), ['Permitir','Permitir tudo','Bypass all permissions','Negar']);
+  for (const button of buttons()) await button.onclick();
+  assert.deepEqual(calls.splice(0),[
+    ['regular-call',true,false,false], ['regular-call',true,true,false],
+    ['regular-call',true,true,true], ['regular-call',false,false,false]
+  ]);
+  approval({id:'legacy-call',tool:'Read',input:{}});
+  assert.equal(buttons().length,4);
+});
