@@ -423,7 +423,54 @@ function providerModel() {
     ? state.config.openaiModel || "gpt-5.4"
     : state.config.anthropicModel || state.config.model || "sonnet";
 }
+let openaiModelRequest = 0;
+function renderOpenaiModels(catalog = { models: [], status: "loading" }) {
+  const list = $("openaiModels");
+  const selected = state.config.openaiModel || "gpt-5.4";
+  const models = Array.isArray(catalog.models) ? catalog.models.filter(id => typeof id === "string") : [];
+  const ids = [...new Set([selected, ...models])];
+  list.replaceChildren();
+  for (const id of ids) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "choice openaiModel";
+    button.dataset.provider = "openai";
+    button.dataset.model = id;
+    button.classList.toggle("selected", id === selected);
+    const label = document.createElement("span");
+    label.textContent = modelLabel(id) + (id === selected && !models.includes(id) ? " (atual)" : "");
+    const check = document.createElement("b");
+    check.className = "check";
+    check.textContent = "✓";
+    button.append(label, check);
+    list.append(button);
+  }
+  const status = {
+    loading: "Consultando modelos da sua chave...",
+    "no-key": "Configure a chave da API OpenAI para listar modelos.",
+    "access-denied": "A chave não permitiu consultar os modelos. Confira as permissões.",
+    "key-changed": "A chave mudou. Atualize os modelos.",
+    "network-error": catalog.source === "stale" ? "Lista anterior desta chave; atualização indisponível." : "Não foi possível consultar a lista. O modelo atual foi preservado.",
+    ok: models.length ? "Modelos de texto retornados pela API (compatibilidade depende do modelo)." : "A API não retornou modelos de texto compatíveis com este seletor.",
+  };
+  $("openaiModelsStatus").textContent = status[catalog.status] || status["network-error"];
+}
+async function loadOpenaiModels(force = false) {
+  const requestId = ++openaiModelRequest;
+  renderOpenaiModels();
+  $("refreshOpenaiModels").disabled = true;
+  try {
+    const result = await request("/api/openai/models" + (force ? "?refresh=1" : ""));
+    if (requestId === openaiModelRequest && state.provider === "openai") renderOpenaiModels(result);
+  } catch {
+    if (requestId === openaiModelRequest && state.provider === "openai") renderOpenaiModels({ status: "network-error" });
+  } finally {
+    if (requestId === openaiModelRequest) $("refreshOpenaiModels").disabled = false;
+  }
+}
 function updateProviderUI() {
+  show($("openaiCatalog"), state.provider === "openai");
+  if (state.provider === "openai" && !$("openaiModels").children.length) renderOpenaiModels();
   $("modelBtnLabel").textContent = modelLabel(providerModel());
   $("sidebarCredits").title = state.provider === "openai"
     ? "Abrir uso oficial da OpenAI"
@@ -1531,15 +1578,24 @@ $("usageDot").onclick = (event) => {
 $("modelBtn").onclick = (event) => {
   event.stopPropagation();
   togglePopover("modelPopover");
+  if (!$("modelPopover").hidden && state.provider === "openai") loadOpenaiModels();
 };
-$("modelPopover").onclick = (event) => event.stopPropagation();
+$("modelPopover").onclick = (event) => {
+  event.stopPropagation();
+  const button = event.target.closest("[data-provider][data-model]");
+  if (button) selectProviderModel(button.dataset.model, button.dataset.provider).catch(e => note(e.message));
+};
+$("refreshOpenaiModels").onclick = () => loadOpenaiModels(true);
+$("chooseCustomOpenaiModel").onclick = () => {
+  const id = $("customOpenaiModel").value.trim();
+  if (!/^[A-Za-z0-9._:-]{1,120}$/.test(id)) { note("Informe um ID de modelo válido."); return; }
+  selectProviderModel(id, "openai").catch(e => note(e.message));
+};
 $("usagePopover").onclick = (event) => event.stopPropagation();
 $("micPopover").onclick = (event) => event.stopPropagation();
-document.querySelectorAll("[data-model]").forEach((button) => {
-  button.onclick = async () => {
+async function selectProviderModel(nextModel, nextProvider) {
     const previous = providerModel();
-    const nextModel = button.dataset.model;
-    const nextProvider = button.dataset.provider || state.provider;
+    nextProvider ||= state.provider;
     if (previous === nextModel && state.provider === nextProvider) { show($("modelPopover"), false); return; }
     const modelPatch = nextProvider === "openai"
       ? { openaiModel: nextModel }
@@ -1558,8 +1614,7 @@ document.querySelectorAll("[data-model]").forEach((button) => {
     keepProgressLast();
     show($("modelPopover"), false);
     await refresh();
-  };
-});
+}
 document.querySelectorAll("[data-effort]").forEach((button) => {
   button.onclick = async () => {
     await request("/api/config", {
@@ -1634,11 +1689,15 @@ $("connectAll").onclick = async () => {
       !state.discovery.pcController?.runtimeKeyConfigured
     )
       throw Error("Informe uma chave OpenAI ou Anthropic, ou configure o PC Controller local.");
-    if (openaiKey)
+    if (openaiKey) {
+      ++openaiModelRequest;
+      $("refreshOpenaiModels").disabled = false;
+      renderOpenaiModels();
       await request("/api/connect", {
         method: "POST",
         body: JSON.stringify({ key: openaiKey, provider: "openai" }),
       });
+    }
     if (anthropicKey)
       await request("/api/connect", {
         method: "POST",

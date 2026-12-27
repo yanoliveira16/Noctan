@@ -145,12 +145,15 @@
             <button class="choice anthropicModel" data-provider="anthropic" data-model="haiku">
               <span>Haiku 5.5</span><b class="check">✓</b>
             </button>
-            <button class="choice openaiModel" data-provider="openai" data-model="gpt-5.4">
-              <span>GPT-5.4</span><b class="check">✓</b>
-            </button>
-            <button class="choice openaiModel" data-provider="openai" data-model="gpt-5.4-mini">
-              <span>GPT-5.4 mini</span><b class="check">✓</b>
-            </button>
+            <div id="openaiCatalog" hidden>
+              <div id="openaiModels" class="openaiModels"></div>
+              <small id="openaiModelsStatus" role="status">Consultando modelos da sua chave...</small>
+              <button type="button" id="refreshOpenaiModels" class="choice">Atualizar modelos</button>
+              <div class="customOpenaiModel">
+                <input id="customOpenaiModel" placeholder="ID de modelo (opcional)" maxlength="120" aria-label="ID de modelo OpenAI" autocomplete="off" />
+                <button type="button" id="chooseCustomOpenaiModel">Usar ID</button>
+              </div>
+            </div>
             <div class="separator"></div>
             <small>Esforço</small>
             <div class="effortChoices">

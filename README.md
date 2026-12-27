@@ -48,6 +48,8 @@ Crie uma chave padrão de projeto em:
 
 https://platform.openai.com/api-keys
 
+O seletor de modelos consulta os IDs da sua chave por [GET /v1/models](https://developers.openai.com/api/reference/resources/models/methods/list) ao abrir o menu. Não roda inferência para descobrir modelos. A lista prioriza famílias de texto/raciocínio; disponibilidade e compatibilidade com Responses/ferramentas dependem da conta e do modelo, conforme o [catálogo oficial](https://developers.openai.com/api/docs/models). Se a consulta falhar, o modelo atual permanece e é possível digitar um ID exato manualmente.
+
 Essa é a chave usada pelo chat GPT dentro do Noctan. Uso da API é separado de uma assinatura do ChatGPT e depende do faturamento e dos limites configurados na OpenAI Platform.
 
 ### Anthropic

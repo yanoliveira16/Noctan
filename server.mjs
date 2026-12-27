@@ -13,6 +13,7 @@ import { createNoctanMcpServer } from "./noctan-mcp.mjs";
 import { answeredQuestionsMarkdown } from "./question-record.mjs";
 import { importGeneratedImages } from "./generated-images.mjs";
 import { resolvePluginPaths } from "./plugin-paths.mjs";
+import { createModelCatalog } from "./openai-model-catalog.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
 const BASE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ const SECRET_FILE = join(DATA, "anthropic-key.dpapi");
 // when the main key answers "credit balance is too low" / "usage limits".
 const BACKUP_SECRET_FILE = join(DATA, "anthropic-key-backup.dpapi");
 const OPENAI_SECRET_FILE = join(DATA, "openai-key.dpapi");
+const openaiCatalog = createModelCatalog();
 const TUNNEL_SECRET_FILE = join(DATA, "tunnel-runtime-key.dpapi");
 const HOST = "127.0.0.1",
   PORT = Number(process.env.PORT || 4177);
@@ -1538,6 +1540,11 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
       return res.end(await readFile(file));
     }
+    if (req.method === "GET" && path === "/api/openai/models") {
+      const key = process.env.OPENAI_API_KEY;
+      const catalog = await openaiCatalog.list(key, { force: url.searchParams.get("refresh") === "1" });
+      return json(res, 200, key === process.env.OPENAI_API_KEY ? catalog : { models: [], source: "unavailable", status: "key-changed" });
+    }
     if (req.method === "GET" && path === "/api/status")
       return json(res, 200, {
         discovery: await discover(),
@@ -1643,7 +1650,7 @@ const server = http.createServer(async (req, res) => {
       }
       const destination = provider === "openai" ? OPENAI_SECRET_FILE : SECRET_FILE;
       await saveApiKey(key, destination, provider);
-      if (provider === "openai") process.env.OPENAI_API_KEY = key;
+      if (provider === "openai") { openaiCatalog.clear(); process.env.OPENAI_API_KEY = key; }
       else {
         process.env.ANTHROPIC_API_KEY = key;
         anthropicMainKey = key;
@@ -1662,7 +1669,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, provider: "anthropic-backup", apiKeyConfigured: false });
       }
       await removeApiKey(provider === "openai" ? OPENAI_SECRET_FILE : SECRET_FILE);
-      if (provider === "openai") delete process.env.OPENAI_API_KEY;
+      if (provider === "openai") { openaiCatalog.clear(); delete process.env.OPENAI_API_KEY; }
       else {
         anthropicMainKey = null;
         anthropicOnBackup = false;
