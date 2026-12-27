@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createConnectorsView, connectorStatus, officialAuthorizationUrl } from '../public/connectors.js';
+
+function fixture(responses = []) {
+  const elements = new Map();
+  const listeners = new Map();
+  const doc = {
+    activeElement: null,
+    getElementById(id) {
+      if (!elements.has(id)) {
+        const el = { id, hidden: id === 'connectorsModal', dataset: {}, setAttribute(key, val) { this[key] = val; },
+          removeAttribute(key) { delete this[key]; }, focus() { doc.activeElement = this; },
+          addEventListener() {} };
+        elements.set(id, el);
+      }
+      return elements.get(id);
+    },
+    addEventListener(name, fn) { listeners.set(name, fn); },
+  };
+  const calls = [], opened = [], ticks = [];
+  const view = createConnectorsView({ doc,
+    requestFetch: async (url, opts) => {
+      calls.push([url,opts.method]);
+      const next = responses.shift();
+      if (next instanceof Error) throw next;
+      return next?.ok === false ? next : {ok: true, json: async () => await next};
+    },
+    openExternal: url => opened.push(url),
+    schedule: fn => { ticks.push(fn); return ticks.length; }, unschedule: id => { ticks[id - 1] = null; },
+  });
+  return { view, calls, opened, ticks, $: doc.getElementById.bind(doc), doc, listeners };
+}
+const flushed = () => new Promise(resolve => setImmediate(resolve));
+const BASE = '/api/connectors/agent-relay';
+test('only official HTTPS origin and valid public status are accepted', () => {
+  for (const value of ['http://agentrelay.com/oauth','https://agentrelay.com.evil.example/','https://attacker@agentrelay.com/','javascript:alert(1)','https://agentrelay.com:9999/','']) assert.equal(officialAuthorizationUrl(value), null);
+  assert.equal(officialAuthorizationUrl('https://agentrelay.com/oauth?state=sample'), 'https://agentrelay.com/oauth?state=sample');
+  assert.equal(connectorStatus({state:'connected'}),'connected');
+  assert.equal(connectorStatus({status:'disconnected'}),'disconnected');
+  assert.equal(connectorStatus({status:'constructor'}),'error');
+});
+test('status, connect, pending browser handoff, polling, disconnect', async () => {
+  const f = fixture([{status:'disconnected'}, {status:'connecting',authorizationUrl:'https://agentrelay.com/oauth?state=sample'}, {status:'connecting'}, {status:'connected'}, {status:'disconnected'}]);
+  f.view.show(); await flushed();
+  assert.equal(f.$('relayStatus').textContent,'Desconectado');
+  await f.view.update('connect');
+  assert.equal(f.$('relayStatus').textContent,'Conectando');
+  assert.equal(f.$('relayAuthorization').hidden,false);
+  assert.equal(f.opened.length,1);
+  f.ticks[0](); await flushed(); assert.equal(f.$('relayAuthorization').hidden,false);
+  f.ticks[0](); await flushed(); assert.equal(f.$('relayStatus').textContent,'Conectado');
+  assert.equal(f.$('relayAuthorization').hidden,true); assert.equal(f.$('relayAuthorization').href,undefined);
+  f.ticks[0](); await flushed(); assert.equal(f.calls.length,4);
+  await f.view.update('disconnect'); assert.equal(f.$('relayStatus').textContent,'Desconectado');
+  assert.deepEqual(f.calls, [['status','GET'],['connect','POST'],['status','GET'],['status','GET'],['disconnect','POST']].map(([p,m])=>[BASE+'/'+p,m]));
+  f.view.hide(); assert.equal(f.ticks[0],null);
+  assert.equal(f.doc.activeElement.id,'connectorsBtn');
+});
+test('bad authorization URL or backend failure never opens external browser or renders raw error', async () => {
+  const f = fixture([{status:'disconnected'}, {status:'connecting',authorizationUrl:'https://bad.example/oauth'}, new Error('private-token')]);
+  f.view.show(); await flushed();
+  await f.view.update('connect'); assert.equal(f.$('relayStatus').textContent,'Erro'); assert.equal(f.opened.length,0);
+  assert.match(f.$('relayDetails').textContent,/Endereço/);
+  await f.view.update(); assert.equal(f.$('relayStatus').textContent,'Erro');
+  assert.doesNotMatch(f.$('relayDetails').textContent,/private-token/);
+});
+test('a stale response after close/reopen cannot alter new connection', async () => {
+  let finish;
+  const old = new Promise(resolve=>{finish=resolve;});
+  const f = fixture([old,{status:'disconnected'}]);
+  f.view.show(); f.view.hide(); f.view.show(); await flushed();
+  finish({status:'connected'}); await flushed();
+  assert.equal(f.$('relayStatus').textContent,'Desconectado');
+  assert.equal(f.opened.length,0);
+});
+test('Escape closes the dialog, stops pending poll and restores focus', async () => {
+  const f=fixture([{status:'connecting'}]);
+  f.view.show(); await flushed();
+  f.listeners.get('keydown')({key:'Escape',preventDefault(){}});
+  assert.equal(f.$('connectorsModal').hidden,true);
+  assert.equal(f.ticks[0],null);
+  assert.equal(f.doc.activeElement.id,'connectorsBtn');
+});
