@@ -93,3 +93,18 @@ test("entrada da UI, provider e servidor não inicia proposta quando apenas abre
  assert.match(server,/localTools: coordinatorRun/);assert.match(server,/createSdkMcpServer\(/);
  assert.match(server,/!isProjectWorker\(session\) \|\| session.projectResumeAllowed === true/);
 });
+
+test("merge real do armazenamento não ressuscita checkpoint terminado, inclusive quando chega cópia atrasada",()=>{
+ const src=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+ const part=src.slice(src.indexOf("function mergeSessions("),src.indexOf("async function saveJson("));
+ const merge=new Function("deletedSessions","mergeMessageLists","mergeProjectMembership",part+"\nreturn mergeSessions;")({},(a,b)=>[...a,...b],()=>({}));
+ const id="worker",base={id,projectRole:"worker",projectResumeAllowed:true,updatedAt:"2026-12-28T00:00:00.000Z",projectLastRun:{status:"running"},inFlight:{startedAt:now}};
+ const completed={...base,updatedAt:"2026-12-28T00:00:01.000Z",projectLastRun:{status:"completed"}};delete completed.inFlight;
+ for(const [left,right] of [[base,completed],[completed,base],[completed,{...base,updatedAt:completed.updatedAt}]]){
+   const persisted=JSON.parse(JSON.stringify(merge({[id]:left},{[id]:right})));
+   assert.equal(persisted[id].inFlight,undefined);
+   assert.equal(persisted[id].projectLastRun.status,"completed");
+ }
+ const newer={...base,updatedAt:"2026-12-28T00:00:02.000Z"};
+ assert.ok(merge({[id]:completed},{[id]:newer})[id].inFlight);
+});
