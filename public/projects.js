@@ -168,7 +168,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     editorId = p?.id || null;
     $("projectEditorTitle").textContent = p ? "Editar projeto" : "Novo projeto";
     for (const key of ["name","description","workspace","repo","instructions","context"]) $("projectField_" + key).value = textOr(p?.[key]);
-    $("projectField_shareThreadContext").checked = Boolean(p?.shareThreadContext);
+    $("projectField_shareThreadContext").checked = p ? Boolean(p.shareThreadContext) : true;
     $("projectEditorError").textContent = ""; $("projectEditor").hidden = false;
     $("projectField_name").focus();
   }
