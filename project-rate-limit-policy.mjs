@@ -22,7 +22,7 @@ const durationMs=raw=>{
 const strictNumber=raw=>typeof raw==="string"&&/^\d+(?:\.\d+)?$/.test(raw)?Number(raw):null;
 const retryAfter=(headers,now)=>{
   const ms=strictNumber(header(headers,"retry-after-ms"));
-  if(ms!==null){const result=nextAt(ms,now);if(result)return result;}
+  if(ms!==null)return nextAt(ms,now); // Valid but out-of-policy delays are manual, never shortened.
   const raw=header(headers,"retry-after"),seconds=strictNumber(raw);
   if(seconds!==null)return nextAt(seconds*1000,now);
   // RFC 9110 IMF-fixdate, not arbitrary JS-parsable dates or text.
@@ -61,7 +61,7 @@ export function openaiLimitEvidence(error,{now=Date.now()}={}) {
     const at=d===null?null:nextAt(d,now);
     if(at)resets[bucket]=at;
   }
-  const retryAt=status==="rejected"&&header(headers,"x-should-retry")?.toLowerCase()!=="false"?retryAfter(headers,now):null;
+  const retryAt=status==="rejected"&&header(headers,"x-should-retry")?.trim().toLowerCase()!=="false"?retryAfter(headers,now):null;
   return {provider:"openai",source:"api-429",status,observedAt:new Date(now).toISOString(),
     resetAt:null,resetSource:null,resets,retryAt,retrySource:retryAt?"provider-retry-after":null,overage:"not-reported"};
 }
