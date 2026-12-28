@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { homedir, platform } from "node:os";
 import { randomUUID } from "node:crypto";
-import { resolveMessageReply, withMessageReply } from "./public/message-reply.js";
+import { resolveMessageReply, withMessageReply, validatedReplyHistory } from "./public/message-reply.js";
 import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mjs";
 import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
@@ -447,6 +447,7 @@ async function pushLiveFollowUp(body) {
   if (!session) throw Error("Conversa não encontrada");
   const quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
   const savedAttachments=await saveAttachments(inputAttachments);
+  if(!text&&!savedAttachments.length)throw Error("Mensagem vazia ou muito longa.");
   if(active.get(id)!==running)throw Error("A execução terminou antes do envio.");
 
   running.segmentBreakRequested = true;
@@ -955,7 +956,7 @@ async function runAgent(req, res) {
   const replayingEdit = editReplayIndex !== null && s.messages?.[editReplayIndex]?.role === "user";
   if(replayingEdit&&s.messages[editReplayIndex].replyTo){
     try {quote=resolveMessageReply(s,s.messages[editReplayIndex].replyTo,projectVisibleHistory(s,s.messages.slice(0,editReplayIndex)),sensitiveText);}
-    catch {quote=null;}
+    catch(error){return json(res,409,{error:error.message});}
   }
   prompt=withMessageReply(prompt,quote);
   const malformedImageSession = (s.messages || []).slice(-30).some((m) =>
@@ -964,10 +965,12 @@ async function runAgent(req, res) {
   if (malformedImageSession) delete s.claudeSessionId;
   const historyBeforeCurrent = (replayingEdit ? s.messages.slice(0, editReplayIndex) : [...(s.messages || [])])
     .filter((m) => !(typeof m?.text === "string" && (m.text.includes("an image in the conversation could not be processed") || isMissingClaudeSessionError(m.text))));
-  const currentMembershipHistory = projectVisibleHistory(s,historyBeforeCurrent);
+  let currentMembershipHistory;
+  try {currentMembershipHistory=validatedReplyHistory(s,projectVisibleHistory(s,historyBeforeCurrent),sensitiveText);}
+  catch(error){return json(res,409,{error:error.message});}
   const historyForRebuild = !s.claudeSessionId ? currentMembershipHistory : [];
   const openAIUserPrompt = withMessageReply(originalPrompt || "Analise as imagens anexadas.",quote);
-  const openAIProjectPrompt = runProjectKey && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
+  const openAIProjectPrompt = (runProjectKey||currentMembershipHistory.some(m=>m.replyTo)) && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
   const targetAgent = agentTargetId ? s.agents?.[agentTargetId] : null;
   if (agentTargetId && !targetAgent)
     return json(res, 404, { error: "Agent não encontrado nesta conversa." });
@@ -1204,7 +1207,7 @@ async function runAgent(req, res) {
       const rebuilt = historyForRebuild
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
-        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
+        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + withMessageReply(m.text,m.replyTo))
         .join("\n\n");
       effectivePrompt = "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt);
     }
@@ -1418,7 +1421,7 @@ async function runAgent(req, res) {
       const rebuilt = currentMembershipHistory
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
-        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
+        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + withMessageReply(m.text,m.replyTo))
         .join("\n\n");
       effectivePrompt = projectPrompt((rebuilt ? "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n" : "") + "[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt),excerpts);
       send(res, "notice", { text: "A sessão anterior do Claude expirou; o contexto salvo foi restaurado automaticamente." });
