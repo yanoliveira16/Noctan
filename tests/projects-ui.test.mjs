@@ -145,7 +145,7 @@ test("rascunhos vinculados e payload nunca reatribuem sessões existentes",()=>{
 });
 test("painel do coordenador usa estado real do projeto e só dispara lote após confirmação",async()=>{
  const model={provider:"openai",model:"gpt-test",effort:"low"};
- const board={projectId:"pg",coordinatorId:"coord",threads:[{id:"coord",title:"Coordenador",role:"coordinator",status:"idle"},{id:"w1",role:"worker",title:"Rede",status:"waiting",queued:true,pendingPrompt:"Testar rede"},{id:"w2",role:"worker",title:"UI",status:"running",active:true}],pullRequests:[{number:"42",url:"https://github.com/yan/primal-gods/pull/42"}],artifacts:[{name:"proof.png",url:"/api/attachments/proof.png"}],model,limit:{blocked:0,resetAt:null}};
+ const board={projectId:"pg",coordinatorId:"coord",threads:[{id:"coord",title:"Coordenador",role:"coordinator",status:"idle"},{id:"w1",role:"worker",title:"Rede",status:"waiting",queued:true,pendingPrompt:"Testar rede"},{id:"w2",role:"worker",title:"UI",status:"running",active:true}],pullRequests:[{number:"42",url:"https://github.com/yan/primal-gods/pull/42",sessionId:"w2"},{number:"99",url:"https://example.invalid/pull/99",sessionId:"w1"}],artifacts:[{name:"proof.png",url:"/api/attachments/proof.png",sessionId:"w1"},{name:"bad.png",url:"https://example.invalid/bad.png"}],model,limit:{blocked:0,resetAt:null}};
  const f=fixture({ss:[...initialSessions,{id:"coord",projectId:"pg",title:"Coordenador",projectRole:"coordinator"}],customRequest:(url,method,body)=>{
    if(url.endsWith("/board"))return board;
    if(url.endsWith("/dispatch"))return {accepted:body.ids,projectId:"pg",model};
@@ -155,7 +155,26 @@ test("painel do coordenador usa estado real do projeto e só dispara lote após 
  assert.equal(f.$("projectBoard").hidden,false);
  assert.match(f.$("projectBoardContent").textContent,/Aguardando você.*Rede.*Testar rede/);
  assert.match(f.$("projectBoardContent").textContent,/Em andamento.*UI/);
- assert.match(f.$("projectBoardContent").textContent,/PR #42.*proof.png/);
+ assert.match(f.$("projectBoardContent").textContent,/Artefatos.*proof.png.*Aguardando você.*Em andamento.*PR #42/);
+ assert.doesNotMatch(f.$("projectBoardContent").textContent,/PR #99|bad.png/);
+ assert.equal(f.$("projectBoardThreadCount").textContent,"3");
+ assert.equal(f.$("projectBoardLimit").hidden,true);assert.equal(f.$("projectBoardLimit").textContent,"");
+ board.limit.blocked=1;f.view.render();assert.equal(f.$("projectBoardLimit").hidden,false);assert.match(f.$("projectBoardLimit").textContent,/1 tarefa.*reset não informado/);
+ board.limit.blocked=0;f.view.render();assert.equal(f.$("projectBoardLimit").hidden,true);
+ f.$("projectBoardNavToggle").onclick();assert.match(f.main.className,/projectBoardNavOpen/);
+ f.$("projectBoardNavToggle").onclick();assert.doesNotMatch(f.main.className,/projectBoardNavOpen/);
+ f.$("projectBoardExpand").onclick();assert.match(f.main.className,/projectBoardWide/);
+ f.$("projectBoardExpand").onclick();assert.doesNotMatch(f.main.className,/projectBoardWide/);
+ const content=f.$("projectBoardContent");
+ const panelHead=()=>f.find(content,e=>e.className==="boardGroupHead"&&e.textContent.includes("Aguardando você"));
+ const body=()=>f.find(content,e=>e.className==="boardGroupBody"&&e.textContent.includes("Rede"));
+ assert.equal(panelHead().attributes["aria-expanded"],"true");panelHead().onclick();
+ assert.equal(panelHead().attributes["aria-expanded"],"false");assert.equal(body().hidden,true);
+ f.$("projectBoardSearch").value="Rede";f.$("projectBoardSearch").oninput();assert.equal(body().hidden,false);
+ f.$("projectBoardSearch").value="";f.$("projectBoardSearch").oninput();assert.equal(body().hidden,true);
+ panelHead().onclick();assert.equal(body().hidden,false);
+ const pin=f.find(content,e=>e.className.split(" ").includes("boardCoordinator"));
+ await pin.onclick();assert.equal(f.opened.at(-1),"coord");assert.equal(f.calls.filter(c=>c.url.endsWith("/coordinator")).length,0);
  assert.equal(f.calls.filter(c=>c.url.endsWith("/dispatch")).length,0);
  f.$("projectBoardResume").checked=true;
  await f.$("projectBoardLaunch").onclick();
@@ -163,8 +182,10 @@ test("painel do coordenador usa estado real do projeto e só dispara lote após 
  assert.match(f.confirmations.at(-1),/Disparar 1 tarefa.*openai.*gpt-test/);
  f.$("projectBoardContextTab").onclick();
  assert.match(f.$("projectBoardContent").textContent,/PASTA PRÓPRIA/);
+ assert.equal(f.$("projectBoardSearchRow").hidden,true);assert.equal(f.$("projectBoardActions").hidden,true);
  f.select(null,null);
  assert.equal(f.$("projectBoard").hidden,true);
+ assert.equal(f.$("projectBoardNavToggle").hidden,true);assert.equal(f.$("projectFocusSettings").hidden,true);
 });
 
 const realApp = (await readFile(new URL("../public/app.js",import.meta.url),"utf8")).replace(/\r\n/g,"\n");
