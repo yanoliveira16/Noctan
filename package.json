@@ -58,6 +58,7 @@
       "server.mjs",
       "projects.mjs",
       "project-coordinator.mjs",
+      "github-pr-status.mjs",
       "public/**/*",
       "data/.gitkeep",
       "package.json",
