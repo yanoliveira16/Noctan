@@ -53,7 +53,10 @@ mentions, threaded replies and malformed or ambiguous messages stay pending.
    proof and user opt-in; stop on disconnect, identity change or consent
    revocation. An already-calibrated connection may add another unambiguous
    sender/project route with separate opt-in; changing consent invalidates
-   in-flight operations. Update/disable is serialized and awaits any old poll. The worker's conservative local cadence is
+   in-flight operations. Update/disable is serialized and awaits any old poll.
+   Boot is fail-closed: persisted wire proof can be reused with the same binding,
+   but each sender/project route needs fresh explicit local consent before
+   delivery restarts. Reconfirming one route does not activate other old routes. The worker's conservative local cadence is
    60s (existing kernel, backoff on failure); this is **polling while Noctan is
    running**, not official webhook/wake-up or a claimed SLA. No ACK before
    the durable note, and repeat reads do not duplicate that note. No auto AI,
@@ -64,7 +67,7 @@ mentions, threaded replies and malformed or ambiguous messages stay pending.
 * Confirm categorical nonce match and receipt with the actual authorized Noctan
   hosted MCP session, with no disclosure of message content or credentials.
 * In a future installed candidate, open Conectores → Agent Relay. Choose a project whose existing coordinator and connected workspace appear in the selector. Enter the authorized sender's exact roster ID and name/address. For the first calibration, enter ONLY the controlled DM receipt IDs and exact marker, confirm both checkboxes, and click Verificar e ativar rota. The host matches exactly one DM, checks its sender roster, writes the notice durably, then attempts one controlled ACK. If the receipt doesn't confirm the exact ID, no polling starts. Do not re-use an uncertain receipt; send a fresh authorized test if necessary.
-* The app persists only proof/consent and dedup metadata in local files; no nonce or credentials in settings. The calibration notice itself is visible only in the authorized existing coordinator. Disconnect/Desativar todas as rotas stops the worker; startup restores only valid saved consent with the same verified OAuth identity. Manual OAuth reconnect alone does not automatically restore a revoked route. No automatic AI or outbound send.
+* The app persists only proof/consent and dedup metadata in local files; no nonce or credentials in settings. The calibration notice itself is visible only in the authorized existing coordinator. Disconnect/Desativar todas as rotas stops the worker. If writing revocation fails (disk full, permissions), the running worker is still stopped and the server reports `relay-revocation-save-failed`; the old file may remain. On any boot, old consent does not start polling. The user must confirm each route individually; a same-identity wire proof avoids repeating the nonce. Manual OAuth reconnect alone does not start receiving. No automatic AI or outbound send.
 * Actual end-to-end calibration, real provider ACK receipt and future Windows package remain unverified. 74 selected local Node regression tests passed LF and CRLF; the full application suite and production install were not run for this draft. This change is not a release.
 * A paging/retention/rate-limit guarantee for hosted MCP was not found; unknown
   or unapproved messages remain pending and can occupy the bounded page.

@@ -99,7 +99,7 @@ test("host default OFF; exact authorized calibration persists proof only after n
  await f.manager.configure(f.input);assert.deepEqual(f.events.slice(0,3),["note","ack","settings"]);
  const saved=f.stat().state;assert(!saved.includes(m.text));assert(!saved.includes(m.delivery_id));
  await f.manager.disable();assert.equal(f.stat().state,"null");assert.equal(f.manager.status().pollingActive,false);
- const g=managerFixture({initial:saved});await g.manager.restore();assert.equal(g.stat().acks,0);assert.equal(g.stat().notices,0);
+ const g=managerFixture({initial:saved});await g.manager.restore();assert.equal(g.stat().acks,0);assert.equal(g.stat().notices,0);assert.equal(g.stat().reads,0);assert.equal(g.manager.status().state,"awaiting-reconfirm");assert.equal(g.manager.status().pollingActive,false);assert.equal(g.manager.status().proofReady,true);
  await g.manager.disable();assert.equal(g.stat().state,"null");
 });
 test("host denied consent, unowned sender, missing coordinator, failed real receipt keep polling OFF",async()=>{
@@ -122,4 +122,41 @@ test("host revoke while nonce in flight never ACKs or enables consent",async()=>
   authorizeNonceAck:true,messageId:m.message_id,deliveryId:m.delivery_id,marker:m.text});
  await new Promise(r=>setImmediate(r));const stopped=manager.disable();resume();
  await assert.rejects(()=>configuring);await stopped;assert.equal(acks,0);assert.equal(notes,0);assert.equal(stored,"null");
+});
+
+test("failed disable persistence cannot revive inbox on reboot; only explicitly reconfirmed route resumes",async()=>{
+  const savedPolicy={...policy,routes:[{...policy.routes[0],senderName:m.sender},{senderId:"second",senderName:"second",projectId:"q",sessionId:"project-coordinator-q"}]};
+  let state=JSON.stringify({version:1,policy:savedPolicy,proof:proof()}), fail=false, reads=0, notes=0,acks=0;
+  const timers=[];
+  const mk=()=>createHostedInboxManager({
+    connector:{status:()=>({status:"connected",identityState:"verified",...b}),
+      hostedInboxTransport(normalize,verify){return {identity:()=>b,verifyOwnedSender:async()=>true,
+        read:async()=>{reads++;return normalize(page([]),b)},
+        acknowledge:async()=>{acks++;return {accepted:true}}};}},
+    settingsStore:{load:async()=>state,save:async x=>{if(fail)throw Error("disk full");state=x}},
+    ledgerStore:{load:async()=>null,save:async()=>{}},
+    resolveCoordinator:async(p,s)=>({id:s,projectId:p,projectRole:"coordinator",workspaceConnected:true}),
+    appendNotice:async()=>{notes++;return {durable:true}},
+    setTimer:(fn,ms)=>{timers.push(fn);return timers.length},clearTimer:()=>{},
+  });
+  const old=mk();await old.restore();assert.equal(reads,0);
+  // Reconfirm p, then q so both are consented in the current process.
+  await old.configure({senderId:m.sender_id,senderName:m.sender,projectId:"p",userOptIn:true});
+  await new Promise(r=>setImmediate(r));
+  await old.configure({senderId:"second",senderName:"second",projectId:"q",userOptIn:true});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(old.status().routes.length,2);assert.equal(old.status().pollingActive,true);
+  fail=true;await assert.rejects(()=>old.disable(),{code:"relay-revocation-save-failed"});
+  assert.equal(old.status().state,"revocation-save-failed");assert.equal(old.status().pollingActive,false);
+  assert.equal(JSON.parse(state).policy.routes.length,2);
+  const before=reads,next=mk();await next.restore();await new Promise(r=>setImmediate(r));
+  assert.equal(next.status().state,"awaiting-reconfirm");assert.equal(next.status().proofReady,true);
+  assert.equal(next.status().pollingActive,false);assert.equal(reads,before);assert.equal(notes,0);assert.equal(acks,0);
+  fail=false;
+  await next.configure({senderId:m.sender_id,senderName:m.sender,projectId:"p",userOptIn:true});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(next.status().pollingActive,true);
+  assert.deepEqual(next.status().routes.map(r=>r.projectId),["p"]);assert.equal(reads,before+1);
+  assert.deepEqual(JSON.parse(state).policy.routes.map(r=>r.projectId),["p"]);
+  await next.disable();assert.equal(state,"null");
 });

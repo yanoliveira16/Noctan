@@ -147,7 +147,7 @@ export function createHostedInboxManager({connector,settingsStore,ledgerStore,re
   const validProof=()=>{try{createVerifiedHostedWireAdapter(value?.proof,binding());return value.proof;}catch{return null;}};
   const snapshot=()=>{let p=valid(), stats=worker?.status();
     const active=Boolean(p&&worker&&stats?.state==="polling");
-    return {state:active?"polling":stats?.state==="paused-error"?"paused-error":!p?"not-configured":phase,
+    return {state:active?"polling":stats?.state==="paused-error"?"paused-error":phase==="revocation-save-failed"?phase:!p?"not-configured":phase,
       pollingActive:active,proofReady:Boolean(p&&validProof()),intervalSeconds:60,
       routes:p?.routes?.map(({senderId,senderName,projectId,sessionId})=>({senderId,senderName,projectId,sessionId}))||[],
       ...(stats?.code?{code:stats.code}:{}),...(stats?.lastCheck?{lastCheck:stats.lastCheck}:{})};
@@ -182,7 +182,7 @@ export function createHostedInboxManager({connector,settingsStore,ledgerStore,re
   }
   async function updateRoute(input,{calibrate=false}={}) {
     check(input?.userOptIn===true,"relay-consent-required");
-    const stopped=halt(), e=epoch;
+    const wasRunning=Boolean(worker), stopped=halt(), e=epoch;
     return serial(async()=>{
       await stopped;await load();check(epoch===e,"relay-consent-revoked");
       const b=binding(), route=routeFor(input);
@@ -190,7 +190,11 @@ export function createHostedInboxManager({connector,settingsStore,ledgerStore,re
       const prior=valid();
       // Existing routes may remain but changing any consent invalidates in-flight
       // operations. Duplicate sender-project mapping must be explicitly revoked first.
-      const previous=prior?.routes||[];
+      // A persisted proof can avoid another test nonce after a restart,
+      // but persisted routes are NOT authority to resume delivery. Only the
+      // routes active in this same process still carry current consent.
+      const previous=wasRunning?(prior?.routes||[]):[];
+      phase=prior?"awaiting-reconfirm":"not-configured";
       const duplicate=previous.find(r=>r.senderId===route.senderId);
       check(!duplicate||duplicate.projectId===route.projectId,"relay-route-ambiguous");
       const policy={enabled:true,userOptIn:true,replyMode:"notes-only",...b,revision:randomUUID(),
@@ -241,9 +245,27 @@ export function createHostedInboxManager({connector,settingsStore,ledgerStore,re
   }
   return {
     status:snapshot,
-    async restore(){return serial(async()=>{await load();if(!worker)start();return snapshot();});},
+    async restore(){return serial(async()=>{
+      await load();
+      // Revocation may have stopped the worker in memory but failed to write
+      // to disk (full disk, permissions, power loss). Never restore delivery
+      // authority solely from an old file: require explicit local per-route
+      // reconfirmation on every app boot. Keep the wire proof as a convenience.
+      if(!worker&&phase!=="revocation-save-failed")phase=valid()?"awaiting-reconfirm":"not-configured";
+      return snapshot();
+    });},
     configure(input){return updateRoute(input,{calibrate:true});},
-    disable(){const stopped=halt();return serial(async()=>{await stopped;await load();value=null;await save(null);return snapshot();});},
+    disable(){const stopped=halt();return serial(async()=>{
+      await stopped;await load();value=null;
+      try{await save(null);}
+      catch{
+        phase="revocation-save-failed";
+        // No current delivery is authorized. The old file may still exist.
+        // A fresh process will also stay OFF until each route is confirmed.
+        throw Object.assign(Error("relay-revocation-save-failed"),{code:"relay-revocation-save-failed"});
+      }
+      return snapshot();
+    });},
     stop(){return halt();}
   };
 }
