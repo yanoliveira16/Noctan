@@ -1699,6 +1699,7 @@ async function staticFile(res, path) {
     "/connectors.js": "connectors.js",
     "/projects.js": "projects.js",
     "/project-import.js": "project-import.js",
+    "/message-reply.js": "message-reply.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1941,7 +1942,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/message-reply.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
