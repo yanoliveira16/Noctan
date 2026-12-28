@@ -15,14 +15,15 @@ export function normalizeExternalText(value) {
   return value == null ? "" : String(value).trim();
 }
 
-export function handoffFingerprint({ prompt, title, source, requestId } = {}) {
+export function handoffFingerprint({ prompt, title, source, requestId, projectId } = {}) {
   const explicit = normalizeExternalText(requestId);
-  if (explicit) return `request:${explicit.slice(0, 300)}`;
+  if (explicit) return (projectId ? `project:${projectId}:` : "") + `request:${explicit.slice(0, 300)}`;
   return createHash("sha256")
     .update(JSON.stringify([
       normalizeExternalText(source).toLowerCase(),
       normalizeExternalText(title).toLowerCase(),
       normalizeExternalText(prompt),
+      ...(projectId ? [projectId] : []),
     ]))
     .digest("hex");
 }

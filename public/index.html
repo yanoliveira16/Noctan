@@ -15,15 +15,15 @@
           <div><strong>NOCTAN</strong><small>WORKSPACE DE IA</small></div>
         </div>
         <input id="sessionSearch" class="search" placeholder="Procurar" />
-        <button id="new" class="newButton">+ Novo</button>
+        <button id="new" class="newButton" title="Criar uma conversa sem projeto">+ Novo chat <small>Avulso</small></button>
         <div class="sideNav">
           <button id="connectBtn">Conectar tudo</button>
-          <button id="projectBtn">Projeto atual</button>
+          <button id="projectBtn" class="projectNavButton" type="button" title="Projetos" aria-label="Projetos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projetos</span></button>
           <button id="connectorsBtn" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">↔</span><span class="connectorNavLabel"> Conectores / Plugins</span></button>
           <button id="settingsBtn">&#9881; Personaliza&ccedil;&atilde;o</button>
           <button id="updateBtn" type="button" title="Verificar atualiza&ccedil;&otilde;es">&#8635; Atualiza&ccedil;&otilde;es</button>
         </div>
-        <div class="section">RECENTES</div>
+        <div class="section">CONVERSAS POR PROJETO</div>
         <div id="sessions" class="sessions"></div>
         <div class="sidebarbottom">
           <button id="sidebarCredits" class="sidebarCredits" type="button" title="Abrir cr&eacute;ditos oficiais da Anthropic">
@@ -40,6 +40,7 @@
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
               <button id="newWindow" class="newWindowButton" title="Abrir outra janela">↗ Nova janela</button>
             </div>
+            <div class="threadProjectLine"><button id="threadProjectBadge" type="button" class="threadProjectBadge">Sem projeto</button><button id="threadProjectMove" type="button" title="Mover esta conversa" aria-label="Mover esta conversa" hidden>↗</button></div>
             <span id="workspaceLabel"
               >Escolha qualquer workspace para começar</span
             >
@@ -64,6 +65,16 @@
             <div id="agentDetail" class="agentDetail"><div class="agentsEmpty">Selecione um agent para ver a conversa.</div></div>
           </div>
         </aside>
+
+        <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
+          <div class="projectsScreen">
+            <div class="projectsToolbar">
+              <span class="projectToolbarBrand"><span class="projectToolbarMark">◈</span> NOCTAN · PROJETOS</span>
+              <button id="projectsBack" type="button" class="ghost">← Voltar ao chat</button>
+            </div>
+            <div id="projectContent"></div>
+          </div>
+        </section>
         <div id="chat" class="chat">
           <div class="welcome">
             <div class="biglogo"><img src="/noctan-mark.png" alt="" /></div>
@@ -385,6 +396,38 @@
           src="https://platform.claude.com/usage"
           partition="persist:noctan-claude-console"
         ></webview>
+      </section>
+    </div>
+
+    <div id="projectEditor" class="overlay projectOverlay" hidden>
+      <section class="modal projectModal" role="dialog" aria-modal="true" aria-labelledby="projectEditorTitle">
+        <div class="modalHead"><div><span class="projectEyebrow">WORKSPACE DE IA</span><h2 id="projectEditorTitle">Novo projeto</h2></div><button id="projectEditorClose" class="ghost" type="button" aria-label="Fechar editor">×</button></div>
+        <p class="hint">Escolha uma pasta e um contexto só para este projeto. As conversas avulsas continuam separadas.</p>
+        <form id="projectEditorForm" class="projectForm">
+          <label>Nome do projeto<input id="projectField_name" required maxlength="120" placeholder="Ex.: Primal Gods" autocomplete="off"/></label>
+          <label>Descrição<textarea id="projectField_description" rows="2" maxlength="2000" placeholder="O que estamos construindo?"></textarea></label>
+          <div class="projectFormDivider">Onde trabalhar</div>
+          <label>Pasta local (caminho absoluto, opcional)<input id="projectField_workspace" placeholder="C:\projetos\primal-gods" autocomplete="off" maxlength="2048"/><small class="hint">Vazio usa o workspace geral em conversas manuais; para encaminhar tarefas automaticamente, conecte uma pasta própria.</small></label>
+          <label>Repositório (opcional)<input id="projectField_repo" placeholder="usuario/repositorio" maxlength="300" autocomplete="off"/></label>
+          <div class="projectFormDivider">Conhecimento compartilhado</div>
+          <label>Instruções do projeto<textarea id="projectField_instructions" rows="4" maxlength="10000" placeholder="Convenções, limites, objetivos e como trabalhar"></textarea></label>
+          <label>Contexto do projeto<textarea id="projectField_context" rows="4" maxlength="24000" placeholder="Decisões e informações que devem ser lembradas"></textarea></label>
+          <label class="projectCheck"><input id="projectField_shareThreadContext" type="checkbox"/><span><strong>Compartilhar contexto entre conversas</strong><small>Até 6 conversas recentes deste projeto, 2 mensagens cada, no máximo 6.500 caracteres no total. Sem anexos e sem outros projetos. Desmarque para manter as conversas isoladas.</small></span></label>
+          <p id="projectEditorError" class="projectInlineError" role="alert"></p>
+          <div class="actions"><button id="projectEditorCancel" type="button" class="ghost">Cancelar</button><button id="projectEditorSubmit" type="submit" class="primary">Salvar projeto</button></div>
+        </form>
+      </section>
+    </div>
+    <div id="projectMoveModal" class="overlay projectOverlay" hidden>
+      <section class="modal projectModal projectMoveModal" role="dialog" aria-modal="true" aria-labelledby="projectMoveTitle">
+        <div class="modalHead"><h2 id="projectMoveTitle">Mover conversa</h2><button id="projectMoveClose" class="ghost" type="button" aria-label="Fechar">×</button></div>
+        <p id="projectMoveName" class="projectMoveName"></p>
+        <p class="hint">O histórico visível permanece nesta conversa. O próximo turno usa o contexto do destino, sem herdar o contexto de outras conversas do projeto anterior. Só é possível mover conversas sem execução ativa.</p>
+        <form id="projectMoveForm" class="projectForm">
+          <label>Projeto de destino<select id="projectMoveTarget"><option value="">Sem projeto</option></select></label>
+          <p id="projectMoveError" class="projectInlineError" role="alert"></p>
+          <div class="actions"><button id="projectMoveCancel" type="button" class="ghost">Cancelar</button><button id="projectMoveSubmit" type="submit" class="primary">Mover conversa</button></div>
+        </form>
       </section>
     </div>
     <script type="module" src="/app.js"></script>

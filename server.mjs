@@ -15,6 +15,7 @@ import { answeredQuestionsMarkdown } from "./question-record.mjs";
 import { importGeneratedImages } from "./generated-images.mjs";
 import { resolvePluginPaths } from "./plugin-paths.mjs";
 import { createModelCatalog } from "./openai-model-catalog.mjs";
+import { ProjectError, createProjectStore, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, requireHandoffWorkspace, providerProjectKey, projectVisibleHistory, rebuildOpenAIProjectPrompt, sharedProjectExcerpts, projectSystemInstructions, projectPrompt } from "./projects.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
 const BASE = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,8 @@ const DATA_DIR = process.env.NOCTAN_DATA_DIR || process.env.CLAUDE_X_DATA_DIR;
 const DATA = DATA_DIR ? resolve(DATA_DIR) : (process.platform === "win32" && process.env.APPDATA ? join(process.env.APPDATA, "Noctan", "data") : join(homedir(), ".noctan", "data"));
 const CONFIG = join(DATA, "config.json");
 const SESSIONS = join(DATA, "sessions.json");
+const projects = createProjectStore(join(DATA, "projects.json"));
+const projectStarting = new Set();
 const DELETED_SESSIONS = join(DATA, "deleted-sessions.json");
 const ATTACHMENTS = join(DATA, "attachments");
 const SECRET_FILE = join(DATA, "anthropic-key.dpapi");
@@ -253,6 +256,7 @@ function mergeSessions(stored, incoming) {
       agents[agentId] = { ...existingAgent, ...incomingAgent, events: [...uniqueEvents.values()].sort((a,b) => String(a.at||"").localeCompare(String(b.at||""))) };
     }
     merged[id] = {...previous,...current,...mostRecent,messages,agents};
+    if (previous.projectAssignedAt || current.projectAssignedAt) Object.assign(merged[id], mergeProjectMembership(previous,current));
   }
   return merged;
 }
@@ -694,6 +698,7 @@ function sessionView(s) {
   return {
     id: s.id,
     title: s.title,
+    projectId: s.projectId || null,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     messages: (s.messages || []).filter((message) => !isNoisyAgentCrashMessage(message)),
@@ -783,14 +788,28 @@ async function runAgent(req, res) {
     return json(res, 409, {
       error: `Conecte a chave da ${provider === "openai" ? "OpenAI" : "Anthropic"} antes de enviar.`,
     });
-  if (!config.workspace || !existsSync(config.workspace))
-    return json(res, 409, {
-      error: "Configure um workspace existente em Configurações.",
-    });
   const originalPrompt = String(body.prompt || "").trim(),
     attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 5) : [];
   if ((!originalPrompt && !attachments.length) || originalPrompt.length > 40000)
     return json(res, 400, { error: "Mensagem vazia ou muito longa." });
+  sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
+  const id =
+    typeof body.sessionId === "string" && Object.hasOwn(sessions,body.sessionId)
+      ? body.sessionId
+      : randomUUID();
+  if (active.has(id) || projectStarting.has(id))
+    return json(res, 409, { error: "J\u00e1 existe execu\u00e7\u00e3o nessa conversa." });
+  projectStarting.add(id);
+  try {
+  if (body.sessionId && !Object.hasOwn(sessions,id) && Object.hasOwn(body,"projectId"))
+    throw new ProjectError(404,"Conversa não encontrada.");
+  const requestedProjectId = authoritativeProjectId(sessions[id],body.projectId,Object.hasOwn(body,"projectId"));
+  const runProject = await selectedProject(projects,requestedProjectId);
+  const runWorkspace = projectWorkspace(runProject,config.workspace);
+  if (!runWorkspace || !(await stat(runWorkspace).then(value=>value.isDirectory(),()=>false)))
+    throw new ProjectError(409,"Configure uma pasta de workspace existente no projeto ou nas Configurações.");
+  const projectInstructions = projectSystemInstructions(runProject);
+  const excerpts = sharedProjectExcerpts(runProject,id,sessions,{activeIds:new Set([...active.keys(),...projectStarting])});
   const savedAttachments = [];
   savedAttachments.push(...await saveAttachments(attachments));
   const prompt = [
@@ -799,13 +818,6 @@ async function runAgent(req, res) {
       ? `\nArquivos anexados pelo usuário (use as ferramentas disponíveis para lê-los ou inspecioná-los):\n${savedAttachments.map((path) => `- ${path}`).join("\n")}`
       : "",
   ].join("");
-  sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
-  const id =
-    typeof body.sessionId === "string" && sessions[body.sessionId]
-      ? body.sessionId
-      : randomUUID();
-  if (active.has(id))
-    return json(res, 409, { error: "J\u00e1 existe execu\u00e7\u00e3o nessa conversa." });
   const editReplayIndex = Number.isInteger(body.editReplayIndex) ? body.editReplayIndex : null;
   const resumeInterrupted = Boolean(body.resumeInterrupted);
   let agentTargetId = typeof body.agentTargetId === "string" ? body.agentTargetId.trim() : "";
@@ -815,7 +827,15 @@ async function runAgent(req, res) {
     createdAt: new Date().toISOString(),
     messages: [],
     provider,
+    projectId: requestedProjectId,
+    projectAssignedAt: requestedProjectId ? new Date().toISOString() : null,
   };
+  const runProjectKey = providerProjectKey(runProject,s,runWorkspace);
+  if ((s.providerProjectKey || null) !== runProjectKey) {
+    // Do not resume hidden provider context from another project/workspace.
+    s.claudeSessionId = null; s.openaiResponseId = null;
+  }
+  s.providerProjectKey = runProjectKey;
   if (!agentTargetId && resumeInterrupted && s.inFlight?.kind === "agent")
     agentTargetId = String(s.inFlight.agentId || "");
   if ((s.provider || provider) !== provider && s.messages.length)
@@ -831,7 +851,10 @@ async function runAgent(req, res) {
   if (malformedImageSession) delete s.claudeSessionId;
   const historyBeforeCurrent = (replayingEdit ? s.messages.slice(0, editReplayIndex) : [...(s.messages || [])])
     .filter((m) => !(typeof m?.text === "string" && (m.text.includes("an image in the conversation could not be processed") || isMissingClaudeSessionError(m.text))));
-  const historyForRebuild = !s.claudeSessionId ? historyBeforeCurrent : [];
+  const currentMembershipHistory = projectVisibleHistory(s,historyBeforeCurrent);
+  const historyForRebuild = !s.claudeSessionId ? currentMembershipHistory : [];
+  const openAIUserPrompt = originalPrompt || "Analise as imagens anexadas.";
+  const openAIProjectPrompt = runProjectKey && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
   const targetAgent = agentTargetId ? s.agents?.[agentTargetId] : null;
   if (agentTargetId && !targetAgent)
     return json(res, 404, { error: "Agent não encontrado nesta conversa." });
@@ -920,12 +943,12 @@ async function runAgent(req, res) {
         apiKey: process.env.OPENAI_API_KEY,
         model: config.openaiModel,
         effort: config.effort,
-        prompt: originalPrompt || "Analise as imagens anexadas.",
+        prompt: projectPrompt(openAIProjectPrompt,excerpts),
         attachments,
         previousResponseId: s.openaiResponseId,
         instructions:
           config.systemInstructions +
-          `\nWorkspace local: ${config.workspace}. Vault: ${config.vault || "não configurado"}. Use as ferramentas MCP disponíveis quando necessário. Nunca revele segredos.`,
+          `\nWorkspace local: ${runWorkspace}. Vault: ${config.vault || "não configurado"}. Use as ferramentas MCP disponíveis quando necessário. Nunca revele segredos.` + projectInstructions,
         mcpConfigPaths: config.mcpConfigPaths,
         mcpServers: { "pc-controller": embeddedPcControllerDefinition(), ...relayDefinition() },
         signal: ctrl.signal,
@@ -946,11 +969,11 @@ async function runAgent(req, res) {
       });
     } else {
     const { query } = await import("@anthropic-ai/claude-agent-sdk");
-    const extra = [config.vault, ATTACHMENTS, ...config.additionalDirectories].filter(
+    const extra = [config.vault, ATTACHMENTS, ...(runProject?.workspace ? [] : config.additionalDirectories)].filter(
       (p) => p && existsSync(p),
     );
     const opts = {
-      cwd: config.workspace,
+      cwd: runWorkspace,
       model: config.model,
       effort: config.effort,
       settingSources: config.settingSources,
@@ -959,7 +982,7 @@ async function runAgent(req, res) {
         preset: "claude_code",
         append:
           config.systemInstructions +
-          "\nFollow the project instructions and persistent memory files. Never print secrets. For work with two or more concrete steps, create and maintain a task list with the available TodoWrite or TaskCreate/TaskUpdate tools so the user can follow progress live. When you need the user to choose between options, use the AskUserQuestion tool instead of listing the options in plain text.",
+          "\nFollow the project instructions and persistent memory files. Never print secrets. For work with two or more concrete steps, create and maintain a task list with the available TodoWrite or TaskCreate/TaskUpdate tools so the user can follow progress live. When you need the user to choose between options, use the AskUserQuestion tool instead of listing the options in plain text." + projectInstructions,
       },
       additionalDirectories: extra,
       abortController: ctrl,
@@ -969,7 +992,7 @@ async function runAgent(req, res) {
       extraArgs: { chrome: null },
     };
     if (s.claudeSessionId) opts.resume = s.claudeSessionId;
-    const pluginPaths = resolvePluginPaths({ claudeDir: join(homedir(), ".claude"), workspace: config.workspace, configured: config.pluginPaths });
+    const pluginPaths = resolvePluginPaths({ claudeDir: join(homedir(), ".claude"), workspace: runWorkspace, configured: config.pluginPaths });
     if (pluginPaths.length)
       opts.plugins = pluginPaths.map((path) => ({ type: "local", path }));
     opts.mcpServers = await runtimeMcpServers();
@@ -1043,6 +1066,7 @@ async function runAgent(req, res) {
         .join("\n\n");
       effectivePrompt = "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt);
     }
+    effectivePrompt = projectPrompt(effectivePrompt,excerpts);
     let retriedMissingSession = false;
     let retriedTerminatedToolSession = false;
     let retriedBackupKey = false;
@@ -1248,18 +1272,18 @@ async function runAgent(req, res) {
       delete opts.resume;
       sessions[id] = s;
       await saveJson(SESSIONS, sessions);
-      const rebuilt = historyBeforeCurrent
+      const rebuilt = currentMembershipHistory
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
         .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
         .join("\n\n");
-      effectivePrompt = (rebuilt ? "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n" : "") + "[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt);
+      effectivePrompt = projectPrompt((rebuilt ? "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n" : "") + "[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt),excerpts);
       send(res, "notice", { text: "A sessão anterior do Claude expirou; o contexto salvo foi restaurado automaticamente." });
     }
     }
     const generatedAttachments = agentTargetId ? [] : await importGeneratedImages({
       evidence: generatedImageEvidence,
-      workspace: config.workspace,
+      workspace: runWorkspace,
       attachmentsDir: ATTACHMENTS,
       since: runStartedAt - 2000,
     });
@@ -1308,6 +1332,9 @@ async function runAgent(req, res) {
     active.delete(id);
     for (const [k, v] of approvals) if (v.sessionId === id) v.decide(false);
     res.end();
+  }
+  } finally {
+    projectStarting.delete(id);
   }
 }
 async function mergeMcpConfigs(paths) {
@@ -1389,6 +1416,7 @@ async function staticFile(res, path) {
     "/": "index.html",
     "/app.js": "app.js",
     "/connectors.js": "connectors.js",
+    "/projects.js": "projects.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1579,7 +1607,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/projects.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
@@ -1604,6 +1632,38 @@ const server = http.createServer(async (req, res) => {
         sessionCount: Object.keys(sessions).length,
         bootId: BOOT_ID,
       });
+    if ((path === "/api/projects" || path.startsWith("/api/projects/") || /^\/api\/sessions\/[^/]+\/project$/.test(path)) && ![`${HOST}:${PORT}`, `localhost:${PORT}`].includes(String(req.headers.host)))
+      return json(res,403,{error:"Origem não autorizada"});
+    if (req.method === "GET" && path === "/api/projects")
+      return json(res,200,(await projects.list()).map(p=>projectMetadata(p,config.workspace)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)));
+    if (req.method === "POST" && path === "/api/projects")
+      return json(res,201,projectMetadata(await projects.create(await readBody(req)),config.workspace));
+    const projectRoute = path.match(/^\/api\/projects\/([^/]+)$/);
+    if (projectRoute && req.method === "GET")
+      return json(res,200,projectMetadata(await projects.get(projectId(decodeURIComponent(projectRoute[1]))),config.workspace));
+    if (projectRoute && req.method === "PATCH")
+      return json(res,200,projectMetadata(await projects.update(projectId(decodeURIComponent(projectRoute[1])),await readBody(req)),config.workspace));
+    const projectAssignment = path.match(/^\/api\/sessions\/([^/]+)\/project$/);
+    if (req.method === "POST" && projectAssignment) {
+      const body=await readBody(req);
+      if(!body || !Object.hasOwn(body,"projectId"))throw new ProjectError(400,"Informe projectId ou null.");
+      const id=decodeURIComponent(projectAssignment[1]);
+      if(active.has(id)||projectStarting.has(id))throw new ProjectError(409,"Pare a execução antes de mover a conversa.");
+      projectStarting.add(id);
+      try {
+        sessions=withoutDeletedSessions(mergeSessions(sessions,await loadJson(SESSIONS,{})));
+        const session=Object.hasOwn(sessions,id)?sessions[id]:null;
+        if(!session)throw new ProjectError(404,"Conversa não encontrada.");
+        const targetId=projectId(body.projectId);
+        if((session.projectId||null)===targetId)return json(res,200,{ok:true,sessionId:id,projectId:targetId});
+        if(session.inFlight||session.pendingPrompt)throw new ProjectError(409,"Conclua a execução ou tarefa pendente antes de mover a conversa.");
+        await selectedProject(projects,targetId);
+        assignSessionProject(session,targetId);
+        sessions[id]=session;
+        await saveJson(SESSIONS,sessions);
+        return json(res,200,{ok:true,sessionId:id,projectId:targetId});
+      } finally { projectStarting.delete(id); }
+    }
     if (req.method === "GET" && path.startsWith("/api/sessions")) sessions = withoutDeletedSessions(mergeSessions(sessions,await loadJson(SESSIONS,{})));
     if (req.method === "GET" && path === "/api/sessions-summary")
       return json(res, 200, Object.values(sessions).map((session) => { const view = sessionView(session); view.messageCount = view.messages.length; delete view.messages; return view; }).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)));
@@ -1663,7 +1723,8 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(generatedImportMatch[1]);
         const session = sessions[id];
         if (!session) return json(res, 404, { error: "Conversa não encontrada" });
-        const imported = await importGeneratedImages({ evidence: body.evidence, workspace: config.workspace, attachmentsDir: ATTACHMENTS });
+        const project = await selectedProject(projects,projectId(session.projectId),{allowArchived:true});
+        const imported = await importGeneratedImages({ evidence: body.evidence, workspace: projectWorkspace(project,config.workspace), attachmentsDir: ATTACHMENTS });
         if (imported.length) {
           let assistant = [...(session.messages || [])].reverse().find((item) => item.role === "assistant");
           if (!assistant) {
@@ -1792,10 +1853,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 400, { error: "Tarefa vazia ou muito longa." });
       const title = normalizeExternalText(body.title) || prompt;
       const source = normalizeExternalText(body.source) || "mcp";
-      const fingerprint = handoffFingerprint({ prompt, title, source, requestId: body.requestId });
+      const targetProjectId = projectId(body.projectId);
+      const project = await selectedProject(projects,targetProjectId);
+      await requireHandoffWorkspace(project);
+      const fingerprint = handoffFingerprint({ prompt, title, source, requestId: body.requestId, projectId: targetProjectId });
       const now = new Date().toISOString();
       const recent = recentHandoffs.get(fingerprint);
-      const reusable = recent && Date.now() - recent.at < 60_000 && sessions[recent.id];
+      const reusable = recent && Date.now() - recent.at < 60_000 && sessions[recent.id] && (sessions[recent.id].projectId || null) === targetProjectId;
       const id = reusable ? recent.id : randomUUID();
       if (!reusable) {
         sessions[id] = {
@@ -1806,6 +1870,8 @@ const server = http.createServer(async (req, res) => {
           messages: [],
           pendingPrompt: prompt,
           source: source.slice(0, 80),
+          projectId: targetProjectId,
+          projectAssignedAt: targetProjectId ? now : null,
         };
         await saveJson(SESSIONS, sessions);
       }
@@ -1816,6 +1882,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, reusable ? 200 : 201, {
         ok: true,
         sessionId: id,
+        projectId: targetProjectId,
         url: `http://${HOST}:${PORT}/?session=${id}`,
         duplicate: Boolean(reusable),
         openedInDesktop,
@@ -1889,7 +1956,8 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 404, { error: "Rota não encontrada" });
   } catch (e) {
-    if (!res.headersSent) respondError(res, e);
+    if (!res.headersSent && e instanceof ProjectError) json(res,e.status,{error:e.message});
+    else if (!res.headersSent) respondError(res, e);
     else res.end();
   }
 });
