@@ -8,6 +8,7 @@ import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mj
 import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
+import { createGithubPrStatus } from "./github-pr-status.mjs";
 import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
@@ -46,6 +47,7 @@ const SECRET_FILE = join(DATA, "anthropic-key.dpapi");
 const BACKUP_SECRET_FILE = join(DATA, "anthropic-key-backup.dpapi");
 const OPENAI_SECRET_FILE = join(DATA, "openai-key.dpapi");
 const openaiCatalog = createModelCatalog();
+const githubPrStatus = createGithubPrStatus();
 const TUNNEL_SECRET_FILE = join(DATA, "tunnel-runtime-key.dpapi");
 const HOST = "127.0.0.1",
   PORT = Number(process.env.PORT || 4177);
@@ -1561,7 +1563,8 @@ async function handleProjectBoard(req,res,id,action) {
   if(req.method==="GET"&&action==="board") {
     const project=await selectedProject(projects,id,{allowArchived:true});
     await syncProjectSessions();
-    return json(res,200,{...projectBoard(project,sessions,projectBoardOptions()),model:projectModel()});
+    const board=projectBoard(project,sessions,projectBoardOptions());
+    return json(res,200,{...githubPrStatus.view(project,board),model:projectModel()});
   }
   if(req.method!=="POST")return json(res,405,{error:"Método inválido."});
   // POST do painel, não do tunnel/handoff genérico.
