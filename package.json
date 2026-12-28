@@ -54,6 +54,7 @@
       "generated-images.mjs",
       "server.mjs",
       "projects.mjs",
+      "project-coordinator.mjs",
       "public/**/*",
       "data/.gitkeep",
       "package.json",
