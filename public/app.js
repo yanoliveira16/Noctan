@@ -1,4 +1,5 @@
 import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
+import { messageReplyReference, bindReplyGesture } from "./message-reply.js";
 const $ = (id) => document.getElementById(id);
 let state = {
   config: {},
@@ -19,6 +20,7 @@ let state = {
   bootId: null,
   cost: 0,
   attachments: [],
+  replyTo: null,
   provider: "anthropic",
   editReplayIndex: null,
   resumeInterrupted: false,
@@ -206,7 +208,45 @@ function renderMarkdown(element, text) {
   closeList();
   element.innerHTML = html;
 }
-function message(role, text, attachments = [], messageIndex = null) {
+function quoteBlock(quote){
+  const block=document.createElement("blockquote");
+  block.className="messageQuote";
+  const label=document.createElement("strong");
+  label.textContent=quote.role==="user"?"Você":"Noctan";
+  const content=document.createElement("span");
+  content.textContent=String(quote.text||"Arquivo anexado").slice(0,700);
+  block.append(label,content);
+  return block;
+}
+function showReplyDraft(){
+  let preview=$("replyPreview");
+  if(!preview){
+    preview=document.createElement("div");preview.id="replyPreview";preview.className="replyPreview";
+    $("prompt").closest(".promptShell").before(preview);
+  }
+  preview.replaceChildren();
+  preview.hidden=!state.replyTo;
+  if(!state.replyTo)return;
+  preview.append(quoteBlock(state.replyTo));
+  const close=document.createElement("button");
+  close.type="button";close.className="replyCancel";close.textContent="×";close.title="Cancelar resposta";
+  close.setAttribute("aria-label","Cancelar resposta");
+  close.onclick=()=>{state.replyTo=null;showReplyDraft();$("prompt").focus();};
+  preview.append(close);
+}
+function chooseReply(record,index,sessionId,projectId){
+  if(state.current!==sessionId||state.currentProjectId!==projectId||state.loadingSession||state.editReplayIndex!==null||state.resumeInterrupted)return;
+  const ref=messageReplyReference(record,index,sessionId,projectId);
+  if(!ref)return;
+  state.replyTo={...ref,text:String(record.text||"Arquivo anexado").slice(0,700)};
+  showReplyDraft();$("prompt").focus();
+}
+function replyRequest(quote){
+  if(!quote)return undefined;
+  const {sessionId,projectId,index,at,role,editedAt}=quote;
+  return {sessionId,projectId,index,at,role,editedAt};
+}
+function message(role, text, attachments = [], messageIndex = null, record = null, quote = null) {
   text = repairDisplayText(text);
   const e = document.createElement("div");
   e.className = "message " + role;
@@ -234,6 +274,19 @@ function message(role, text, attachments = [], messageIndex = null) {
       e.append(edit);
     }
     appendMessageAttachments(e, attachments, "Arquivo enviado");
+  }
+  const quoted=quote||record?.replyTo;
+  if(quoted)e.prepend(quoteBlock(quoted));
+  if(record){
+    const selectedSession=state.current, selectedProject=state.currentProjectId;
+    if(messageReplyReference(record,messageIndex,selectedSession,selectedProject)){
+      const reply=document.createElement("button");
+      reply.type="button";reply.className="messageReply";reply.textContent="↩";
+      reply.title="Responder · arraste para o lado";reply.setAttribute("aria-label","Responder à mensagem");
+      const activate=()=>chooseReply(record,messageIndex,selectedSession,selectedProject);
+      reply.onclick=event=>{event.stopPropagation();activate();};
+      e.classList.add("replyable");e.append(reply);bindReplyGesture(e,reply,activate);
+    }
   }
   $("chat").append(e);
   $("chat").scrollTop = $("chat").scrollHeight;
@@ -284,6 +337,7 @@ async function editUserMessage(index, currentText) {
   if (state.current !== editSessionId || viewEpoch !== editEpoch) return;
   await loadSession(editSessionId);
   if (state.current !== editSessionId || state.loadingSession || viewEpoch !== editEpoch + 1) return;
+  state.replyTo=null;showReplyDraft();
   state.editReplayIndex = index;
   $("prompt").value = next.trim();
   await send();
@@ -695,11 +749,11 @@ async function sendAgentMessage(agentId, prompt) {
 // Authoritative history is separate from sidebar summaries and from the live
 // stream. A summary can update the sidebar before the chat itself is rendered.
 function historySignature(m) {
-  return JSON.stringify([m.role, m.text, m.at, m.editedAt, m.kind, m.model, m.costUsd, m.attachments]);
+  return JSON.stringify([m.role, m.text, m.at, m.editedAt, m.kind, m.model, m.costUsd, m.attachments, m.replyTo]);
 }
 function historyMessage(m, index) {
   const syntheticResume = m.role === "user" && /^Retomar execu(?:ção|..o) interrompida$/i.test(String(m.text || "").trim());
-  if (!syntheticResume) message(m.role, m.text, Array.isArray(m.attachments) ? m.attachments : [], index);
+  if (!syntheticResume) message(m.role, m.text, Array.isArray(m.attachments) ? m.attachments : [], index, m);
 }
 function rememberHistory(s, id) {
   const signatures = s.messages.map(historySignature);
@@ -844,6 +898,7 @@ async function loadSession(id) {
   state.historySnapshot = null;
   state.remoteRunning = false;
   state.editReplayIndex = null; state.resumeInterrupted = false;
+  if(state.current!==id){state.replyTo=null;showReplyDraft();}
   state.current = id;
   state.loadingSession = true;
   remoteCardId=null;
@@ -863,6 +918,7 @@ async function loadSession(id) {
   }
   if (state.current !== id || viewEpoch !== epoch || state.running) return;
   state.currentProjectId = projectIdFromSession(s);
+  if(state.replyTo&&state.replyTo.projectId!==state.currentProjectId){state.replyTo=null;showReplyDraft();}
   state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
   $("prompt").placeholder = "Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)";
   setSlashCommands(s.slashCommands);
@@ -974,6 +1030,7 @@ function newSession(projectId = null) {
   detachRun();
   if (state.remoteRunning) endProgress();
   state.current = null;
+  state.replyTo=null;showReplyDraft();
   state.currentProjectId = projectId || null;
   state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
   $("prompt").placeholder = "Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)";
@@ -1330,6 +1387,7 @@ async function send() {
   const prompt = resumeInterrupted ? "Retomar execução interrompida" : $("prompt").value.trim();
   const targetSessionId = state.current;
   const targetProjectId = state.currentProjectId;
+  const quoted=(!resumeInterrupted&&state.editReplayIndex===null&&state.replyTo?.sessionId===targetSessionId&&state.replyTo.projectId===targetProjectId)?state.replyTo:null;
   if (!resumeInterrupted && !prompt && !state.attachments.length) return;
   if (targetSessionId && !state.running && !resumeInterrupted) {
     const live = await request("/api/sessions/" + encodeURIComponent(targetSessionId)).catch(() => null);
@@ -1347,7 +1405,8 @@ async function send() {
     resetPromptNavigation();
     $("prompt").value = "";
     // Em segundo plano quem desenha a mensagem é o poll da sessão; desenhar aqui também duplicava a bolha.
-    if (state.running) message("user", prompt || "Arquivo anexado", attachments);
+    if (state.running) message("user", prompt || "Arquivo anexado", attachments,null,null,quoted);
+    state.replyTo=null;showReplyDraft();
     state.attachments = [];
     saveDraft(); renderAttachments();
     assistantSegmentEpoch += 1;
@@ -1355,10 +1414,11 @@ async function send() {
     try {
       await request("/api/follow-up", {
         method: "POST",
-        body: JSON.stringify({ sessionId: targetSessionId, prompt, attachments }),
+        body: JSON.stringify({ sessionId: targetSessionId, prompt, attachments, replyTo:replyRequest(quoted) }),
       });
       addProgressEvent(attachments.length ? "Nova mensagem com arquivo enviada ao agente durante a execução." : "Nova mensagem enviada ao agente durante a execução.");
     } catch (error) {
+      if(state.current===targetSessionId&&quoted&&!$("prompt").value){$("prompt").value=prompt;state.attachments=attachments;state.replyTo=quoted;showReplyDraft();saveDraft();renderAttachments();}
       message("system", error.message);
     }
     return;
@@ -1367,6 +1427,7 @@ async function send() {
   resetPromptNavigation();
   const attachments = [...state.attachments];
   const replayEditIndex = Number.isInteger(state.editReplayIndex) ? state.editReplayIndex : null;
+  state.replyTo=null;showReplyDraft();
   $("prompt").value = "";
   state.attachments = [];
   saveDraft(); renderAttachments();
@@ -1374,7 +1435,7 @@ async function send() {
     $("chat").replaceChildren();
     $("conversationTitle").textContent = (prompt || "Arquivo anexado").slice(0, 65);
   }
-  const unsavedUserBubble = !resumeInterrupted && replayEditIndex === null ? message("user", prompt || "Arquivo anexado", attachments) : null;
+  const unsavedUserBubble = !resumeInterrupted && replayEditIndex === null ? message("user", prompt || "Arquivo anexado", attachments,null,null,quoted) : null;
   setRunning(true);
   const targetMeta = ensureLiveRunMeta(targetSessionId);
   if (targetMeta) { targetMeta.startedAt = Date.now(); targetMeta.events = []; targetMeta.realStatus = ""; targetMeta.active = true; }
@@ -1400,6 +1461,7 @@ async function send() {
         provider: state.provider,
         editReplayIndex: replayEditIndex,
         resumeInterrupted,
+        replyTo:replyRequest(quoted),
       }),
     });
     state.editReplayIndex = null;
@@ -1409,7 +1471,7 @@ async function send() {
       if (response.status === 409 && targetSessionId && /existe execu/i.test(String(j.error || ""))) {
         await request("/api/follow-up", {
           method: "POST",
-          body: JSON.stringify({ sessionId: targetSessionId, prompt, attachments }),
+          body: JSON.stringify({ sessionId: targetSessionId, prompt, attachments, replyTo:replyRequest(quoted) }),
         });
         state.remoteRunning = true;
         setRunning(false);
@@ -1527,7 +1589,7 @@ async function send() {
     if (ownsView()) await refresh();
   } catch (e) {
     if (ctrl.signal.aborted || !ownsView()) return;
-    if (!streamSessionId) { unsavedUserBubble?.remove?.(); $("prompt").value = prompt; state.attachments = attachments; saveDraft(); renderAttachments(); }
+    if (!streamSessionId || (quoted&&response&&!response.ok)) { unsavedUserBubble?.remove?.(); if(!$("prompt").value){$("prompt").value = prompt; state.attachments = attachments; state.replyTo=quoted;showReplyDraft();saveDraft(); renderAttachments();} }
     updateProgress("Falha na execução");
     addProgressEvent(e.message);
     message("system", e.message);
