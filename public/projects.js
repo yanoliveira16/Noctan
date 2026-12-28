@@ -1,0 +1,346 @@
+
+export const UNASSIGNED = null;
+export function draftKeyForProject(id) {
+  return id ? "new:project:" + id : "new";
+}
+export function projectRunFields(sessionId, projectId) {
+  // Existing sessions are authoritative on the server. Never move one by sending a new projectId.
+  return sessionId ? {} : { projectId: projectId || null };
+}
+export function projectIdFromSession(session) {
+  return typeof session?.projectId === "string" && session.projectId ? session.projectId : null;
+}
+export function groupProjectSessions(projects, sessions, term = "") {
+  const groups = new Map(projects.map(project => [project.id, { project, sessions: [] }]));
+  groups.set(null, { project: null, sessions: [] });
+  const search = String(term || "").trim().toLowerCase();
+  const ordered = [...sessions].sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  for (const session of ordered) {
+    const id = projectIdFromSession(session);
+    if (!groups.has(id)) groups.set(id, { project: {id, name:"Projeto indisponível", unavailable:true}, sessions: [] });
+    const group = groups.get(id);
+    const title = String(session.title || "Conversa sem título");
+    if (!search || title.toLowerCase().includes(search) || String(group.project?.name || "Sem projeto").toLowerCase().includes(search)) group.sessions.push(session);
+  }
+  const values = [...groups.values()];
+  const general = values.find(group => group.project === null);
+  return [...values.filter(g => g.project && !g.project.archived).sort((a,b)=>a.project.name.localeCompare(b.project.name, "pt-BR")), general,
+    ...values.filter(g => g.project?.archived).sort((a,b)=>a.project.name.localeCompare(b.project.name, "pt-BR"))].filter(Boolean);
+}
+function projectList(result) {
+  const source = Array.isArray(result) ? result : result?.projects;
+  if (!Array.isArray(source)) throw Error("Não foi possível ler a lista de projetos.");
+  return source.filter(p => typeof p?.id === "string" && p.id && typeof p.name === "string").map(p => ({...p}));
+}
+function projectDetail(result) {
+  const p = result?.project || result;
+  if (!p?.id || typeof p.name !== "string") throw Error("Não foi possível carregar este projeto.");
+  return p;
+}
+const textOr = (v, fallback = "") => typeof v === "string" && v.trim() ? v : fallback;
+const countLabel = n => n === 1 ? "1 conversa" : n + " conversas";
+function shortDate(value) {
+  const d = new Date(value || "");
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("pt-BR", { day:"2-digit", month:"short" });
+}
+export function createProjectsView({doc = document, request, sessions, currentSession, currentProjectId, globalWorkspace,
+  openSession, startSession, deleteSession, isBusy, assigned, confirmAction = message => window.confirm(message)}) {
+  const $ = id => doc.getElementById(id);
+  const main = doc.querySelector("main");
+  let items = [], ready = false, error = "", pageOpen = false, detail = undefined, detailError = "", loadSequence = 0, detailSequence = 0;
+  let editorId = null, moveId = null, editorSequence = 0, lastPageSignature = "";
+  const collapsed = new Set();
+  const find = id => items.find(project => project.id === id);
+  const make = (tag, className = "", text) => {
+    const el = doc.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = String(text);
+    return el;
+  };
+  const button = (text, className, click) => {
+    const b = make("button", className, text); b.type = "button"; b.onclick = click; return b;
+  };
+  const safeCall = async task => { try { await task(); } catch (err) { detailError = err.message || "Não foi possível concluir."; invalidate(); } };
+  const invalidate = () => { lastPageSignature = ""; render(); };
+  const allGroups = term => groupProjectSessions(items, sessions(), term);
+  const active = id => {
+    const s = sessions().find(item => item.id === id);
+    return Boolean(s?.liveActive || s?.inFlight || s?.pendingPrompt || isBusy(id));
+  };
+  function switchPage(open) {
+    pageOpen = open;
+    main?.classList.toggle("projectsOpen", open);
+    $("projectsPage").hidden = !open;
+    if (open) $("projectBtn").setAttribute("aria-current","page"); else $("projectBtn").removeAttribute("aria-current");
+    lastPageSignature = "";
+    render();
+  }
+  function showChat() { switchPage(false); }
+  async function openDirectory() {
+    detail = undefined; detailError = ""; detailSequence++;
+    switchPage(true); await refresh();
+  }
+  async function openProject(id, { reload = true } = {}) {
+    detail = id || null; detailError = ""; switchPage(true);
+    const seq = ++detailSequence;
+    if (!id || !reload) return;
+    try {
+      const p = projectDetail(await request("/api/projects/" + encodeURIComponent(id)));
+      if (seq !== detailSequence) return;
+      const next = items.findIndex(item => item.id === p.id);
+      if (next < 0) items.push(p); else items[next] = p;
+      invalidate();
+    } catch {
+      if (seq !== detailSequence) return;
+      detailError = "Não foi possível atualizar este projeto. Tente novamente.";
+      invalidate();
+    }
+  }
+  async function refresh() {
+    const seq = ++loadSequence;
+    try {
+      const list = projectList(await request("/api/projects"));
+      if (seq !== loadSequence) return;
+      items = list; ready = true; error = "";
+    } catch {
+      if (seq !== loadSequence) return;
+      error = "Não foi possível atualizar os projetos. Suas conversas continuam disponíveis.";
+    }
+    render();
+  }
+  function openThread(id) { showChat(); return openSession(id); }
+  function newThread(id) {
+    if (id && (!find(id) || find(id).archived)) { detailError = "Escolha um projeto ativo antes de criar a conversa."; invalidate(); return; }
+    showChat(); return startSession(id || null);
+  }
+  function showMove(id) {
+    if (active(id)) { detailError = "A conversa ainda está em execução. Aguarde ou pare a execução antes de mover."; invalidate(); return; }
+    const session = sessions().find(item => item.id === id);
+    if (!session) return;
+    moveId = id;
+    $("projectMoveName").textContent = textOr(session.title, "Conversa sem título");
+    const select = $("projectMoveTarget");
+    select.replaceChildren();
+    const general = make("option","","Sem projeto"); general.value = ""; select.append(general);
+    for (const p of items.filter(p=>!p.archived && !p.unavailable)) { const option = make("option","",p.name); option.value=p.id; select.append(option); }
+    const original = projectIdFromSession(session);
+    if (original && !find(original)) {
+      $("projectMoveError").textContent = "O projeto atual está indisponível; a mudança para outro projeto é explícita.";
+    } else $("projectMoveError").textContent = "";
+    if (original && !Array.from(select.children).some(option => option.value === original)) {
+      const current = make("option","",textOr(find(original)?.name,"Projeto indisponível")+" (atual)"); current.value = original; select.append(current);
+    }
+    select.value = original || ""; // no automatic reassignment
+    $("projectMoveModal").hidden = false;
+    select.focus();
+  }
+  function closeMove() {
+    moveId = null; $("projectMoveModal").hidden = true;
+    $("projectMoveError").textContent = "";
+  }
+  async function submitMove(event) {
+    event?.preventDefault();
+    const id = moveId;
+    const session = sessions().find(s=>s.id===id);
+    if (!id || !session) return;
+    const target = $("projectMoveTarget").value || null;
+    const original = projectIdFromSession(session);
+    const errorEl = $("projectMoveError");
+    if (active(id)) { errorEl.textContent = "A conversa está em execução. Aguarde ou pare antes de mover."; return; }
+    if (target === original) { closeMove(); return; }
+    if (target && (!find(target) || find(target).archived)) { errorEl.textContent = "Escolha um projeto ativo."; return; }
+    const destination = target ? find(target).name : "Sem projeto";
+    if (!confirmAction("Mover esta conversa para " + destination + "? O histórico visível acompanha a conversa; revise qualquer rascunho ou anexo ainda não enviado. O próximo turno usa o contexto do destino, sem herdar o contexto de outras conversas do projeto anterior.")) return;
+    $("projectMoveSubmit").disabled = true;
+    try {
+      const result = await request("/api/sessions/" + encodeURIComponent(id) + "/project", {method:"POST", body:JSON.stringify({projectId:target})});
+      if (result?.ok !== true || result.sessionId !== id || projectIdFromSession(result) !== target) throw Error("O servidor não confirmou a mudança.");
+      // Update the active chat only after authoritative server response.
+      await assigned(id, target);
+      if (moveId === id) closeMove();
+      invalidate();
+    } catch (err) {
+      if (moveId === id) errorEl.textContent = textOr(err.message,"Não foi possível mover a conversa.");
+    } finally { $("projectMoveSubmit").disabled = false; }
+  }
+  function showEditor(p = null) {
+    editorSequence++;
+    editorId = p?.id || null;
+    $("projectEditorTitle").textContent = p ? "Editar projeto" : "Novo projeto";
+    for (const key of ["name","description","workspace","repo","instructions","context"]) $("projectField_" + key).value = textOr(p?.[key]);
+    $("projectField_shareThreadContext").checked = Boolean(p?.shareThreadContext);
+    $("projectEditorError").textContent = ""; $("projectEditor").hidden = false;
+    $("projectField_name").focus();
+  }
+  function closeEditor() { editorSequence++; editorId = null; $("projectEditor").hidden = true; $("projectEditorError").textContent = ""; }
+  async function submitEditor(event) {
+    event?.preventDefault();
+    const id = editorId, editorEpoch = editorSequence;
+    const body = {};
+    for (const key of ["name","description","workspace","repo","instructions","context"]) body[key] = $("projectField_" + key).value.trim();
+    body.shareThreadContext = $("projectField_shareThreadContext").checked;
+    if (!body.name) { $("projectEditorError").textContent = "Informe o nome do projeto."; return; }
+    const previous = id ? find(id) : null;
+    if (previous) for (const key of Object.keys(body)) if (body[key] === previous[key] || (typeof body[key] === "string" && !body[key] && !previous[key])) delete body[key];
+    if (previous && !Object.keys(body).length) { closeEditor(); return; }
+    $("projectEditorSubmit").disabled = true;
+    try {
+      const p = projectDetail(await request("/api/projects" + (id ? "/" + encodeURIComponent(id) : ""), { method: id ? "PATCH" : "POST", body: JSON.stringify(body) }));
+      if (id && p.id !== id) throw Error("O servidor não confirmou a edição do projeto.");
+      const next = items.findIndex(item=>item.id===p.id);
+      if(next < 0) items.push(p); else items[next]=p;
+      if (editorSequence === editorEpoch) { closeEditor(); await openProject(p.id, {reload:false}); }
+      await refresh();
+    } catch (err) {
+      if (editorSequence === editorEpoch && !$("projectEditor").hidden) $("projectEditorError").textContent = textOr(err.message,"Não foi possível salvar o projeto.");
+    } finally { $("projectEditorSubmit").disabled = false; }
+  }
+  async function archiveProject(p) {
+    const archived = !p.archived;
+    if (!confirmAction((archived ? "Arquivar" : "Reativar") + " " + p.name + "? O histórico das conversas não será apagado.")) return;
+    try {
+      const updated = projectDetail(await request("/api/projects/" + encodeURIComponent(p.id),{method:"PATCH",body:JSON.stringify({archived})}));
+      if (updated.id !== p.id || Boolean(updated.archived) !== archived) throw Error("O servidor não confirmou a mudança.");
+      items = items.map(x=>x.id===p.id ? updated : x); invalidate(); await refresh();
+    } catch (err) { detailError = textOr(err.message,"Não foi possível alterar o projeto."); invalidate(); }
+  }
+  function renderSidebar() {
+    const el = $("sessions");
+    el.replaceChildren();
+    for (const group of allGroups($("sessionSearch").value)) {
+      const p = group.project, id = p?.id || null, search = $("sessionSearch").value.trim();
+      if (search && !group.sessions.length && !(p?.name || "Sem projeto").toLowerCase().includes(search.toLowerCase())) continue;
+      const container = make("div","projectSidebarGroup");
+      const head = make("div","projectSidebarHead");
+      const toggle = button(collapsed.has(id) ? "▸" : "▾","projectGroupToggle", ()=>{ if(collapsed.has(id))collapsed.delete(id);else collapsed.add(id);renderSidebar(); });
+      toggle.setAttribute("aria-label",(collapsed.has(id)?"Expandir ":"Recolher ")+(p?.name || "Sem projeto"));
+      toggle.setAttribute("aria-expanded",String(!collapsed.has(id)));
+      const title = button(p?.name || "Sem projeto","projectGroupName",()=>safeCall(()=>openProject(id)));
+      title.title = p?.name || "Conversas sem projeto";
+      if (id && (id === currentProjectId() || (pageOpen && detail === id))) head.classList.add("selected");
+      if (p?.archived) title.classList.add("archived");
+      const count = make("span","projectGroupCount",group.sessions.length);
+      const add = button("+","projectGroupNew",()=>newThread(id));
+      add.title = p ? "Nova conversa neste projeto" : "Nova conversa sem projeto";
+      add.setAttribute("aria-label",add.title + (id ? ": " + p.name : ""));
+      add.disabled = Boolean(p?.archived || p?.unavailable);
+      head.append(toggle,title,count,add); container.append(head);
+      if (!collapsed.has(id) || search) for (const s of group.sessions) {
+        const row = make("div","sessionRow projectSessionRow" + (currentSession() === s.id ? " active" : ""));
+        const b = button(textOr(s.title,"Conversa sem título"),"session",()=>safeCall(()=>openThread(s.id)));
+        b.title = textOr(s.title,"Conversa sem título");
+        if (s.liveActive) { const dot = make("span","projectRunDot"); dot.setAttribute("aria-label","Em execução"); row.append(dot); }
+        const move = button("↗","projectRowMove",()=>showMove(s.id));
+        move.title="Mover conversa"; move.setAttribute("aria-label","Mover conversa"); move.disabled=active(s.id);
+        const del = button("×","sessionDelete",()=>safeCall(()=>deleteSession(s.id,textOr(s.title,"Conversa"))));
+        del.title="Apagar conversa"; del.setAttribute("aria-label","Apagar conversa"); del.disabled=active(s.id);
+        row.append(b,move,del); container.append(row);
+      }
+      if (!group.sessions.length && !collapsed.has(id)) container.append(make("div","projectSidebarEmpty",search?"Nenhum resultado":"Nenhuma conversa"));
+      el.append(container);
+    }
+  }
+  function renderContext() {
+    const id = currentProjectId(), p = find(id);
+    const badge = $("threadProjectBadge");
+    badge.textContent = id ? textOr(p?.name,"Projeto indisponível") : "Sem projeto";
+    badge.title = id ? "Abrir o projeto desta conversa" + (p?.workspaceConnected ? " · Pasta própria conectada" : " · Pasta própria não confirmada") : "Ver conversas sem projeto";
+    badge.classList.toggle("assigned",Boolean(id));
+    badge.classList.toggle("archived",Boolean(p?.archived));
+    badge.onclick = () => safeCall(()=>openProject(id));
+    const workspace = id && !p ? "Workspace não confirmado" : textOr(p?.effectiveWorkspace, textOr(p?.workspace, textOr(globalWorkspace(),"Configure seu workspace")));
+    const label = [workspace, textOr(p?.repo)].filter(Boolean).join(" · ");
+    $("workspaceLabel").textContent = label; $("workspaceLabel").title=label;
+    $("threadProjectMove").hidden = !currentSession();
+    $("threadProjectMove").disabled = Boolean(currentSession() && active(currentSession()));
+    $("threadProjectMove").onclick = () => showMove(currentSession());
+  }
+  function projectIcon(name) { const icon=make("span","projectIcon",textOr(name,"?").trim().slice(0,2).toUpperCase()); icon.setAttribute("aria-hidden","true"); return icon; }
+  function makeCard(group) {
+    const p=group.project, name=p?.name||"Sem projeto", card=make("article","projectCard" + (p?.archived?" archived":""));
+    const top=make("div","projectCardTop"), heading=make("div","projectCardHeading");
+    heading.append(make("h3","",name),make("small","",p?.archived?"Arquivado":p?.unavailable?"Indisponível":countLabel(group.sessions.length)));
+    top.append(projectIcon(name),heading,button("→","projectCardArrow",()=>safeCall(()=>openProject(p?.id||null))));
+    card.append(top,make("p","projectCardDescription",textOr(p?.description,p?"Sem descrição":"Conversas avulsas, sem instruções de projeto.")));
+    if(p?.repo || p?.workspace) {
+      const details=make("div","projectCardMeta");
+      if (p.repo) details.append(make("span","projectMetaRepo","Repositório · "+p.repo));
+      if (p.workspace) details.append(make("span","projectMetaPath",p.workspace)); card.append(details);
+    }
+    const bottom=make("div","projectCardBottom");
+    bottom.append(make("span","projectContextTag",p?.workspaceConnected?"Pasta conectada":p?.workspace?"Pasta indisponível":p?"Pasta própria pendente":"Sem contexto de projeto"),
+      button("Abrir","projectCardOpen",()=>safeCall(()=>openProject(p?.id||null))));
+    card.append(bottom); return card;
+  }
+  function renderThreadRow(s) {
+    const row=make("div","projectThreadRow"+(currentSession()===s.id?" active":""));
+    const left=button("","projectThreadOpen",()=>safeCall(()=>openThread(s.id)));
+    const icon=make("span","projectThreadIcon","◌"), label=make("span","projectThreadLabel");
+    label.append(make("strong","",textOr(s.title,"Conversa sem título")),make("small","",s.liveActive?"Em execução":s.inFlight?"Interrompida":s.pendingPrompt?"Tarefa pendente":shortDate(s.updatedAt)||"Sem atividade recente"));
+    left.append(icon,label);
+    const move=button("Mover","projectThreadMove",()=>showMove(s.id)); move.disabled=active(s.id);
+    move.title=move.disabled?"A conversa precisa estar parada":"Vincular a outro projeto ou separar";
+    row.append(left,move); return row;
+  }
+  function renderPage() {
+    if(!pageOpen) return;
+    const groups=allGroups(""), p=typeof detail==="string"?find(detail):null;
+    const sig=JSON.stringify([detail,ready,error,detailError,items,groups.map(g=>[g.project?.id,g.sessions.map(s=>[s.id,s.title,s.updatedAt,s.liveActive,s.inFlight,Boolean(s.pendingPrompt),active(s.id)])]),currentSession()]);
+    if (sig===lastPageSignature) return;
+    lastPageSignature=sig;
+    const root=$("projectContent"); root.replaceChildren();
+    const hero=make("div","projectHero"), body=make("div","projectHeroText");
+    const actions=make("div","projectHeroActions");
+    body.append(make("div","projectEyebrow",detail===undefined?"ORGANIZE SEU TRABALHO":"PROJETOS / "+(p?.name||"Sem projeto")));
+    body.append(make("h2","projectTitle",detail===undefined?"Projetos":p?.name || (detail===null?"Sem projeto":"Projeto indisponível")));
+    body.append(make("p","projectIntro",detail===undefined?"Concentre cada projeto em seu próprio espaço. Organize conversas, pasta, repositório e contexto.":textOr(p?.description,detail===null?"Conversas sem vínculo com um projeto.":"Instruções e contexto deste projeto ficam separados dos demais.")));
+    if(detail===undefined) actions.append(button("+ Novo projeto","primary",()=>showEditor()));
+    else {
+      actions.append(button("Todos os projetos","ghost",()=>safeCall(openDirectory)));
+      if(detail===null || (p&&!p.archived)) actions.append(button("+ Nova conversa","primary",()=>newThread(detail)));
+      if(p) actions.append(button("Editar","ghost",()=>showEditor(p)));
+    }
+    hero.append(body,actions);root.append(hero);
+    if(error||detailError) { const status=make("div","projectNotice",detailError||error);status.setAttribute("role","status");root.append(status); }
+    if(!ready && !items.length && detail===undefined) {
+      if(!error) root.append(make("div","projectNotice","Carregando seus projetos..."));
+    }
+    if(detail===undefined) {
+      const activeProjects=groups.filter(g=>g.project&&!g.project.archived), archived=groups.filter(g=>g.project?.archived);
+      const section=make("div","projectSectionHead");section.append(make("h3","","Seus projetos"),make("small","",activeProjects.length+" ativos"));root.append(section);
+      const grid=make("div","projectGrid");
+      for(const group of activeProjects) grid.append(makeCard(group));
+      const add=button("","projectNewCard",()=>showEditor()); add.append(make("span","projectNewMark","+"),make("strong","","Criar projeto"),make("small","","Defina o contexto e a pasta de trabalho"));
+      grid.append(add);root.append(grid);
+      const general=make("div","projectSectionHead");general.append(make("h3","","Conversas avulsas"),make("small","","Sem associação automática"));root.append(general);
+      const unassigned=groups.find(g=>!g.project);if(unassigned) {const misc=make("div","projectGrid");misc.append(makeCard(unassigned));root.append(misc);}
+      if(archived.length) {root.append(make("h3","projectArchivedTitle","Arquivados"));const g=make("div","projectGrid");for(const a of archived)g.append(makeCard(a));root.append(g);}
+      return;
+    }
+    if(p) {
+      const meta=make("div","projectDetailMeta");
+      const destination=make("div","projectDetailCard");
+      const connection=make("div","projectFolderStatus "+(p.workspaceConnected?"connected":"pending"),p.workspaceConnected?"● Pasta própria conectada":p.workspace?"● Pasta própria indisponível":"○ Pasta própria não configurada");
+      destination.append(make("h3","","Onde as tarefas trabalham"),connection,make("small","",p.workspace?"PASTA LOCAL":"PASTA HERDADA DO WORKSPACE GERAL"),make("strong","",textOr(p.effectiveWorkspace,textOr(p.workspace,"Workspace geral do Noctan"))), make("small","","REPOSITÓRIO"),make("strong","",textOr(p.repo,"Não informado")));
+      if (!p.workspaceConnected) { destination.append(make("p","","Para encaminhamento automático de tarefas, conecte uma pasta própria acessível neste computador."),button("Conectar pasta","projectCardOpen",()=>{showEditor(p);$("projectField_workspace").focus();})); }
+      else if(!p.effectiveWorkspaceConnected)destination.append(make("small","","Confirme o caminho antes de executar tarefas."));
+      const context=make("div","projectDetailCard");context.append(make("h3","","Contexto do projeto"),make("p","",p.shareThreadContext?"Até 6 outras conversas deste projeto, com até 2 mensagens recentes cada e limite total de 6.500 caracteres. Sem anexos, sem conversas ativas ou interrompidas e sem outros projetos.":"Cada conversa usa apenas seu histórico, além das instruções e do contexto do próprio projeto."));
+      context.append(make("small","",p.instructions?"Instruções configuradas":"Sem instruções adicionais"),make("small","",p.context?"Contexto configurado":"Sem contexto adicional"));
+      meta.append(destination,context);root.append(meta);
+    }
+    const group=groups.find(g=>(g.project?.id||null)===(detail||null));
+    const section=make("div","projectSectionHead");section.append(make("h3","","Conversas"),make("small","",countLabel(group?.sessions.length||0)));
+    root.append(section);
+    const table=make("div","projectThreadList");
+    if(group?.sessions.length) for(const s of group.sessions)table.append(renderThreadRow(s));
+    else {const empty=make("div","projectThreadsEmpty");empty.append(make("strong","","Ainda não há conversas"),make("p","","Comece uma conversa e ela aparecerá aqui."));table.append(empty);}
+    root.append(table);
+    if(p) {const foot=make("div","projectDetailFooter");foot.append(button(p.archived?"Reativar projeto":"Arquivar projeto","ghost",()=>safeCall(()=>archiveProject(p))),make("small","","Arquivar não apaga conversas."));root.append(foot);}
+  }
+  function render() { renderSidebar(); renderContext(); renderPage(); }
+  $("projectsBack").onclick=showChat;
+  $("projectEditorClose").onclick=closeEditor; $("projectEditorCancel").onclick=closeEditor; $("projectEditorForm").onsubmit=submitEditor;
+  $("projectMoveClose").onclick=closeMove; $("projectMoveCancel").onclick=closeMove; $("projectMoveForm").onsubmit=submitMove;
+  doc.addEventListener("keydown",event=>{if(event.key!=="Escape")return;if(!$("projectEditor").hidden){event.preventDefault();closeEditor();}else if(!$("projectMoveModal").hidden){event.preventDefault();closeMove();}});
+  return { render, refresh, openDirectory, openProject, showChat, showEditor, showMove, newThread, find, isOpen:()=>pageOpen, projectIds:()=>items.map(p=>p.id) };
+}
