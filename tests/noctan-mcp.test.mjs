@@ -54,7 +54,7 @@ test("the /mcp endpoint rejects browser origins and foreign Host headers", () =>
 test("local MCP lists only routing metadata and delegates with an explicit project ID", async () => {
   const calls=[];
   const {client,close}=await connect({fetchImpl:async(url,options)=>{
-    if(url.endsWith("/api/projects"))return new Response(JSON.stringify([{id:"A",name:"Primal",repo:"a/b",effectiveWorkspace:"/project",archived:false,instructions:"PRIVATE",context:"PRIVATE"}]));
+    if(url.endsWith("/api/projects"))return new Response(JSON.stringify([{id:"A",name:"Primal",repo:"a/b",effectiveWorkspace:"/project",workspaceConnected:true,effectiveWorkspaceConnected:true,archived:false,instructions:"PRIVATE",context:"PRIVATE"}]));
     if(url.endsWith("/api/handoff")){
       const body=JSON.parse(options.body);calls.push(body);
       return new Response(JSON.stringify({sessionId:"S",projectId:body.projectId||null,openedInDesktop:true}));
@@ -65,7 +65,7 @@ test("local MCP lists only routing metadata and delegates with an explicit proje
     const tools=(await client.listTools()).tools;
     assert.equal(tools.find(t=>t.name==="handoff_to_noctan").inputSchema.properties.projectId.type,"string");
     const listing=await client.callTool({name:"noctan_projects",arguments:{}});
-    assert.deepEqual(JSON.parse(listing.content[0].text),[{id:"A",name:"Primal",repo:"a/b",workspace:"/project",archived:false}]);
+    assert.deepEqual(JSON.parse(listing.content[0].text),[{id:"A",name:"Primal",repo:"a/b",workspace:"/project",workspaceConnected:true,effectiveWorkspaceConnected:true,archived:false}]);
     await client.callTool({name:"handoff_to_noctan",arguments:{prompt:"task",projectId:"A",requestId:"one"}});
     await client.callTool({name:"handoff_to_noctan",arguments:{prompt:"task",requestId:"two"}});
     assert.equal(calls[0].projectId,"A");assert.equal(Object.hasOwn(calls[1],"projectId"),false);
