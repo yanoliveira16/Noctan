@@ -91,6 +91,7 @@ test("entrada da UI, provider e servidor não inicia proposta quando apenas abre
  assert.match(server,/await assertBatchRun\(sessions\[id\],body,runProject,provider,originalPrompt\)/);
  assert.match(server,/if\(isProjectWorker\(session\)\)return json\(res,409/);
  assert.match(server,/localTools: coordinatorRun/);assert.match(server,/createSdkMcpServer\(/);
+ assert.match(server,/env:\{\.\.\.process\.env,ANTHROPIC_API_KEY:providerKey\}/);
  assert.match(server,/!isProjectWorker\(session\) \|\| session.projectResumeAllowed === true/);
 });
 
@@ -107,4 +108,18 @@ test("merge real do armazenamento não ressuscita checkpoint terminado, inclusiv
  }
  const newer={...base,updatedAt:"2026-12-28T00:00:02.000Z"};
  assert.ok(merge({[id]:completed},{[id]:newer})[id].inFlight);
+});
+
+test("erro/provider e stream real mascaram valores de teste, sem alterar ids, quota ou nomes",()=>{
+ const src=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+ const secret="fake-custom-value-123456";
+ const part=src.slice(src.indexOf("function sensitiveText("),src.indexOf("// A streaming assistant reply"));
+ const emitter=src.slice(src.indexOf("function send(res, type, data)"),src.indexOf("let transcriberPromise"));
+ const {sensitiveText,shortAgentError,send}=new Function("process","anthropicMainKey","anthropicBackupKey",part+"\n"+emitter+"\nreturn {sensitiveText,shortAgentError,send};")({env:{OPENAI_API_KEY:secret}},"fake-primary-key-0123","fake-backup-key-0456");
+ const raw="usage limits; "+secret+" sk-testFAKE000001 Bearer fake123456789 fake-backup-key-0456";
+ assert.match(shortAgentError(Error(raw)),/usage limits/);
+ assert.doesNotMatch(sensitiveText(raw),/fake-custom-value|sk-testFAKE|fake123456789|fake-backup-key/);
+ let output="";send({writableEnded:false,write:x=>output+=x},"error",{error:raw,id:"uuid-kept"});
+ assert.match(output,/event: error/);assert.match(output,/uuid-kept/);assert.match(output,/usage limits/);
+ assert.doesNotMatch(output,/fake-custom-value|sk-testFAKE|fake123456789|fake-backup-key/);
 });
