@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { isRelayNotice } from "../relay-coordinator-notice.mjs";
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const server = read("server.mjs");
 const app = read("public/app.js");
@@ -53,13 +54,16 @@ test("interrupted runs are resumed once per boot and never after a billing error
 test("billing/credit failures block automatic resume", () => {
   const pattern = server.match(/const BILLING_ERROR_PATTERN = (\/.+\/i);/)[1];
   const source = server.match(/function lastRunEndedWithBillingError\(session\) \{[\s\S]*?\n\}/)[0];
-  const lastRunEndedWithBillingError = new Function(`const BILLING_ERROR_PATTERN = ${pattern}; return (${source});`)();
+  const lastRunEndedWithBillingError = new Function("isRelayNotice", `const BILLING_ERROR_PATTERN = ${pattern}; return (${source});`)(isRelayNotice);
   const user = { role: "user", text: "faça" };
   assert.equal(lastRunEndedWithBillingError({ messages: [user, { role: "system", text: "Erro: Credit balance is too low" }] }), true);
   assert.equal(lastRunEndedWithBillingError({ messages: [user, { role: "system", text: "You have reached your usage limits" }, { role: "assistant", text: "" }] }), true);
   assert.equal(lastRunEndedWithBillingError({ messages: [{ role: "system", text: "Credit balance is too low" }, user] }), false);
   assert.equal(lastRunEndedWithBillingError({ messages: [user, { role: "system", text: "Erro: rede caiu" }] }), false);
   assert.equal(lastRunEndedWithBillingError({}), false);
+  const relayNotice = {role:"system",kind:"relay-notice",text:"Credit balance is too low"};
+  assert.equal(lastRunEndedWithBillingError({messages:[user, relayNotice]}), false);
+  assert.equal(lastRunEndedWithBillingError({messages:[user, {role:"system",text:"Credit balance is too low"}, {...relayNotice,text:"peer note"}]}), true);
 });
 
 test("desktop agents panel has a composer and resizable columns", () => {
