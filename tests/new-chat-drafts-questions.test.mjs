@@ -9,16 +9,25 @@ const read = async (path) => (await readFile(new URL(path, root), "utf8")).repla
 test("a new chat adopts the session id from the start event instead of opening another chat", async () => {
   const app = await read("public/app.js");
   assert.match(app, /const sendViewEpoch = viewEpoch;/);
-  assert.match(app, /if \(!previousStreamSessionId && !state\.current && viewEpoch === sendViewEpoch\) \{\s*state\.current = streamSessionId;/);
+  const adoption = app.slice(app.indexOf("if (!previousStreamSessionId && !state.current && viewEpoch === sendViewEpoch) {"),app.indexOf("if (ownsView())",app.indexOf("if (!previousStreamSessionId && !state.current && viewEpoch === sendViewEpoch) {")));
+  assert.ok(adoption.length);
+  const adopt = new Function("previousStreamSessionId","state","viewEpoch","sendViewEpoch","streamSessionId","targetProjectId","draftKey","promptDrafts","attachmentDrafts","saveDraft",adoption);
+  const state={current:null,currentProjectId:"P"}, drafts={"new:P":"pending"}, attachments=new Map([["new:P",[{name:"draft"}]]]);
+  adopt(null,state,1,1,"S","P","new:P",drafts,attachments,()=>{});
+  assert.deepEqual(state,{current:"S",currentProjectId:"P"});
+  assert.equal(drafts["new:P"],undefined);assert.equal(attachments.has("new:P"),false);
+  const switched={current:"other",currentProjectId:"Q"};
+  adopt(null,switched,2,1,"S","P","new:P",{},new Map(),()=>{});
+  assert.deepEqual(switched,{current:"other",currentProjectId:"Q"});
 });
 
 test("unsent prompt text is kept per conversation", async () => {
   const app = await read("public/app.js");
   assert.match(app, /localStorage\.getItem\("noctan\.drafts"\)/);
   assert.match(app, /async function loadSession\(id\) \{\s*if \(state\.running && state\.current === id\) return;\s*saveDraft\(\);/);
-  assert.match(app, /function newSession\(\) \{\s*saveDraft\(\);/);
+  assert.match(app, /function newSession\(projectId = null\) \{\s*saveDraft\(\);/);
   assert.match(app, /restoreDraft\(id\);/);
-  assert.match(app, /restoreDraft\("new"\);/);
+  assert.match(app, /restoreDraft\(draftKeyForProject\(state.currentProjectId\)\);/);
 });
 
 test("AskUserQuestion becomes a clickable question that answers the agent", async () => {
