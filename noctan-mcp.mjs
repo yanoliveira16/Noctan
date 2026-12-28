@@ -63,7 +63,7 @@ export function createNoctanMcpServer({
       },
       async run() {
         const items=await noctan("/api/projects");
-        return JSON.stringify(items.map(p=>({id:p.id,name:p.name,repo:p.repo||null,workspace:p.effectiveWorkspace||null,archived:Boolean(p.archived)})));
+        return JSON.stringify(items.map(p=>({id:p.id,name:p.name,repo:p.repo||null,workspace:p.effectiveWorkspace||null,workspaceConnected:Boolean(p.workspaceConnected),effectiveWorkspaceConnected:Boolean(p.effectiveWorkspaceConnected),archived:Boolean(p.archived)})));
       },
     },
     handoff_to_noctan: {
