@@ -54,3 +54,17 @@ test("entrypoints wire both idle/follow-up, persisted metadata, history resync a
  assert.ok(app.includes("content.textContent=String(quote.text"));
  assert.ok(app.includes("preview.hidden=!state.replyTo"));
 });
+
+test("replay uses saved authoritative reference once; recovery and other execution kinds cannot attach a reply",()=>{
+ const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+ const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+ assert.ok(server.includes("resumeInterrupted||body.agentTargetId||Number.isInteger(body.editReplayIndex)||dispatch||body.sessionId!==id"));
+ assert.ok(server.includes("if(replayingEdit&&s.messages[editReplayIndex].replyTo)"));
+ assert.ok(server.includes("projectVisibleHistory(s,s.messages.slice(0,editReplayIndex))"));
+ assert.ok(server.includes("if (!replayingEdit && !resumeInterrupted && !agentTargetId) s.messages.push"));
+ assert.equal((server.match(/prompt=withMessageReply\(prompt,quote\)/g)||[]).length,1);
+ assert.ok(server.includes('const openAIUserPrompt = withMessageReply(originalPrompt || "Analise as imagens anexadas.",quote);'));
+ assert.ok(app.includes("await stopDictationForSend();"));
+ assert.ok(app.includes("const attachments = [...state.attachments];"));
+ assert.equal(withMessageReply("voice or attachment",null),"voice or attachment");
+});
