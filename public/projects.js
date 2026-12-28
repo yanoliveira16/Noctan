@@ -1,3 +1,4 @@
+import { mountProjectImport } from "./project-import.js";
 
 export const UNASSIGNED = null;
 export function draftKeyForProject(id) {
@@ -296,7 +297,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     body.append(make("div","projectEyebrow",detail===undefined?"ORGANIZE SEU TRABALHO":"PROJETOS / "+(p?.name||"Sem projeto")));
     body.append(make("h2","projectTitle",detail===undefined?"Projetos":p?.name || (detail===null?"Sem projeto":"Projeto indisponível")));
     body.append(make("p","projectIntro",detail===undefined?"Concentre cada projeto em seu próprio espaço. Organize conversas, pasta, repositório e contexto.":textOr(p?.description,detail===null?"Conversas sem vínculo com um projeto.":"Instruções e contexto deste projeto ficam separados dos demais.")));
-    if(detail===undefined) actions.append(button("+ Novo projeto","primary",()=>showEditor()));
+    if(detail===undefined) actions.append(button("Importar projetos","ghost",()=>mountProjectImport({doc,request,onImported:refresh})),button("+ Novo projeto","primary",()=>showEditor()));
     else {
       actions.append(button("Todos os projetos","ghost",()=>safeCall(openDirectory)));
       if(detail===null || (p&&!p.archived)) actions.append(button("+ Nova conversa","primary",()=>newThread(detail)));

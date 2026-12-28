@@ -17,6 +17,7 @@ import { importGeneratedImages } from "./generated-images.mjs";
 import { resolvePluginPaths } from "./plugin-paths.mjs";
 import { createModelCatalog } from "./openai-model-catalog.mjs";
 import { ProjectError, createProjectStore, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, requireHandoffWorkspace, providerProjectKey, projectVisibleHistory, rebuildOpenAIProjectPrompt, sharedProjectExcerpts, projectSystemInstructions, projectPrompt } from "./projects.mjs";
+import { createProjectImporter, canImportFrom, readImportBody } from "./project-import.mjs";
 import { BATCH_LIMIT, COORDINATOR_TOOL, COORDINATOR_STATUS_TOOL, coordinatorReport, coordinatorId, isProjectWorker, isProjectCoordinator, coordinatorSession, proposeProjectTasks, dispatchPlan, assertBatchRun, projectBoard, batchSchema, batchDescription } from "./project-coordinator.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,7 @@ const DATA = DATA_DIR ? resolve(DATA_DIR) : (process.platform === "win32" && pro
 const CONFIG = join(DATA, "config.json");
 const SESSIONS = join(DATA, "sessions.json");
 const projects = createProjectStore(join(DATA, "projects.json"));
+const projectImporter = createProjectImporter(projects);
 const projectStarting = new Set();
 const projectLaunching = new Set();
 const DELETED_SESSIONS = join(DATA, "deleted-sessions.json");
@@ -1674,6 +1676,7 @@ async function staticFile(res, path) {
     "/app.js": "app.js",
     "/connectors.js": "connectors.js",
     "/projects.js": "projects.js",
+    "/project-import.js": "project-import.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1868,7 +1871,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/projects.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
@@ -1899,6 +1902,13 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,(await projects.list()).map(p=>projectMetadata(p,config.workspace)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)));
     if (req.method === "POST" && path === "/api/projects")
       return json(res,201,projectMetadata(await projects.create(await readBody(req)),config.workspace));
+    if (path === "/api/projects/import/preview" || path === "/api/projects/import/confirm") {
+      if(!canImportFrom({host:req.headers.host,origin:req.headers.origin,method:req.method,contentType:req.headers["content-type"]},PORT))
+        return json(res,403,{error:"Importação apenas na interface local."});
+      const body=await readImportBody(req);
+      if(path.endsWith("/preview"))return json(res,200,await projectImporter.preview(body));
+      return json(res,201,projectMetadata(await projectImporter.confirm(body),config.workspace));
+    }
     const projectRoute = path.match(/^\/api\/projects\/([^/]+)$/);
     if (projectRoute && req.method === "GET")
       return json(res,200,projectMetadata(await projects.get(projectId(decodeURIComponent(projectRoute[1]))),config.workspace));
