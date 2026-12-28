@@ -1137,7 +1137,7 @@ async function runAgent(req, res) {
       }
       try {
       for await (const m of q) {
-      if (!retriedBackupKey && isBillingFailure(m) && switchToBackupAnthropicKey()) {
+      if (!dispatch && !retriedBackupKey && isBillingFailure(m) && switchToBackupAnthropicKey()) {
         billingSwitched = true;
         break;
       }
@@ -2119,6 +2119,14 @@ async function resumeSessionForThisBoot(session) {
     }
   } catch (error) {
     console.error(`Noctan: falha retomando ${session.id}:`, error?.message || error);
+    if(isProjectWorker(session)) {
+      await syncProjectSessions();
+      const saved=sessions[session.id];
+      if(saved?.inFlight&&!active.has(session.id)) {
+        saved.projectResumeAllowed=false;saved.projectDispatchError="Retomada não iniciada. Revise a tarefa.";saved.updatedAt=new Date().toISOString();
+        await saveJson(SESSIONS,sessions).catch(()=>{});
+      }
+    }
   }
 }
 async function recoverInterruptedSessionsForThisBoot() {
