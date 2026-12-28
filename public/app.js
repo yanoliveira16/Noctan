@@ -8,6 +8,7 @@ let state = {
   remoteRunning: false,
   renderedMessageCount: 0,
   renderedCounts: new Map(),
+  historySnapshot: null,
   liveRuns: new Map(),
   agents: [],
   selectedAgentId: null,
@@ -702,13 +703,130 @@ async function sendAgentMessage(agentId, prompt) {
     renderAgentDetail(agentId);
   }
 }
+// Authoritative history is separate from sidebar summaries and from the live
+// stream. A summary can update the sidebar before the chat itself is rendered.
+function historySignature(m) {
+  return JSON.stringify([m.role, m.text, m.at, m.editedAt, m.kind, m.model, m.costUsd, m.attachments]);
+}
+function historyMessage(m, index) {
+  const syntheticResume = m.role === "user" && /^Retomar execu(?:ção|..o) interrompida$/i.test(String(m.text || "").trim());
+  if (!syntheticResume) message(m.role, m.text, Array.isArray(m.attachments) ? m.attachments : [], index);
+}
+function rememberHistory(s, id) {
+  const signatures = s.messages.map(historySignature);
+  state.historySnapshot = {id, updatedAt: s.updatedAt || "", signatures};
+  state.renderedMessageCount = signatures.length;
+  state.renderedCounts.set(id, signatures.length);
+}
+function summaryNeedsHistory(summary, snapshot) {
+  if (!summary || !snapshot || summary.id !== snapshot.id) return false;
+  const stamp = String(summary.updatedAt || "");
+  // A summary request started before the selected chat's full load may be stale.
+  if (stamp && snapshot.updatedAt && stamp < snapshot.updatedAt) return false;
+  return Boolean(summary.liveActive || stamp > snapshot.updatedAt ||
+    (Number.isInteger(summary.messageCount) && summary.messageCount !== snapshot.signatures.length));
+}
+function applySyncedHistory(s, id) {
+  const previous = state.historySnapshot;
+  if (!previous || previous.id !== id || !Array.isArray(s.messages)) return;
+  const next = s.messages.map(historySignature);
+  const prefix = previous.signatures.length <= next.length &&
+    previous.signatures.every((value, i) => value === next[i]);
+  const chat = $("chat");
+  const scrollTop = chat.scrollTop;
+  const nearBottom = chat.scrollHeight - chat.clientHeight - scrollTop <= 64;
+  const start = prefix ? previous.signatures.length : 0;
+  if (!prefix) chat.querySelectorAll(".message").forEach(row => row.remove());
+  for (let i = start; i < s.messages.length; i++) {
+    // An immediate local model-change notice may already have been shown after
+    // POST /notice. Replace that exact persisted notice rather than duplicating it.
+    if (prefix && s.messages[i].role === "system") {
+      const duplicate = [...chat.querySelectorAll("[data-persisted-notice]")].find(row => row.dataset.persistedNotice === next[i]);
+      duplicate?.remove();
+    }
+    historyMessage(s.messages[i], i);
+  }
+  rememberHistory(s, id);
+  state.cost = s.messages.reduce((sum, m) => sum + (m.costUsd || 0), 0);
+  $("conversationTitle").textContent = s.title;
+  updateCost();
+  if (promptHistoryIndex < 0) sentPrompts = sessionPrompts(s);
+  const index = state.sessions.findIndex(item => item.id === id);
+  if (index >= 0) state.sessions[index] = { ...state.sessions[index], ...s };
+  if (progressUI) keepProgressLast();
+  chat.scrollTop = nearBottom ? chat.scrollHeight : scrollTop;
+}
+const sendingViews = new Map();
+let historySendVersion = 0;
+let idleHistoryInFlight = false;
+async function syncIdleCurrentHistory(summary) {
+  const id = state.current, epoch = viewEpoch, previous = state.historySnapshot, sendVersion = historySendVersion;
+  const stillIdle = () => state.current === id && viewEpoch === epoch && !state.running && !state.remoteRunning &&
+    !sendingViews.has(epoch) && historySendVersion === sendVersion && state.agentSending.size === 0 && state.historySnapshot === previous;
+  if (!id || idleHistoryInFlight || !stillIdle() || !summaryNeedsHistory(summary, previous)) return;
+  idleHistoryInFlight = true;
+  try {
+    const s = await request("/api/sessions/" + encodeURIComponent(id)).catch(() => null);
+    if (!s || s.id !== id || !stillIdle() || !Array.isArray(s.messages) ||
+        (s.updatedAt && previous.updatedAt && s.updatedAt < previous.updatedAt)) return;
+    applySyncedHistory(s, id);
+    // Follow a run started by another window/client, using the snapshot already
+    // fetched. This is display-only; it never claims pendingPrompt or sends work.
+    if (s.liveActive) followRemoteSession(s, id, epoch);
+  } finally { idleHistoryInFlight = false; }
+}
+function followRemoteSession(s, id, epoch) {
+  state.remoteRunning = true;
+  show($("cancel"), true);
+  $("runStatus").textContent = "Executando em segundo plano...";
+  const chat = $("chat"), scrollTop = chat.scrollTop;
+  const nearBottom = chat.scrollHeight - chat.clientHeight - scrollTop <= 64;
+  const liveMeta = ensureLiveRunMeta(id);
+  if (!liveMeta.active) Object.assign(liveMeta, { active: true, events: [], realStatus: "", startedAt: Date.now() });
+  restoreLiveProgress(id);
+  renderProgressTasks(s.taskList);
+  if (!nearBottom) chat.scrollTop = scrollTop;
+  const ownsView = () => state.current === id && viewEpoch === epoch && !state.running;
+  const poll = async () => {
+    if (!ownsView()) return;
+    const r = await request("/api/sessions/" + encodeURIComponent(id)).catch(() => null);
+    if (!ownsView()) return;
+    if (!r) { setTimeout(poll, 1500); return; }
+    const beforeTop = chat.scrollTop;
+    const wasNearBottom = chat.scrollHeight - chat.clientHeight - beforeTop <= 64;
+    if (Array.isArray(r.agents) && document.activeElement?.id !== "agentMessageInput") {
+      const before = JSON.stringify(state.agents.map(agent => [agent.id, agent.updatedAt, agent.events?.length]));
+      const after = JSON.stringify(r.agents.map(agent => [agent.id, agent.updatedAt, agent.events?.length]));
+      if (before !== after) setSessionAgents(r.agents);
+    }
+    applySyncedHistory(r, id);
+    state.remoteRunning = Boolean(r.liveActive);
+    show($("cancel"), state.remoteRunning);
+    if (r.liveActive) {
+      syncLiveSnapshot(r);
+      if (!wasNearBottom) chat.scrollTop = beforeTop;
+      setTimeout(poll, 1500);
+    } else {
+      liveMeta.active = false;
+      endProgress();
+      $("runStatus").textContent = r.inFlight ? "Execução interrompida — pronta para retomar" : "Aguardando mensagem";
+      if (!wasNearBottom) chat.scrollTop = beforeTop;
+    }
+  };
+  setTimeout(poll, 3000);
+}
 async function loadSession(id) {
   if (state.running && state.current === id) return;
   saveDraft();
   viewEpoch += 1;
+  const epoch = viewEpoch;
   detachRun();
+  if (state.remoteRunning) endProgress();
+  state.historySnapshot = null;
+  state.remoteRunning = false;
   state.current = id;
-  const s = await request("/api/sessions/" + id);
+  const s = await request("/api/sessions/" + encodeURIComponent(id));
+  if (state.current !== id || viewEpoch !== epoch || state.running) return;
   setSlashCommands(s.slashCommands);
   setSessionAgents(s.agents);
   state.provider = state.config.provider === "openai" ? "openai" : "anthropic";
@@ -719,50 +837,16 @@ async function loadSession(id) {
   $("chat").replaceChildren();
   let cost = 0;
   for (const [index, m] of s.messages.entries()) {
-    const syntheticResume = m.role === "user" && /^Retomar execu(?:ção|..o) interrompida$/i.test(String(m.text || "").trim());
-    if (!syntheticResume) message(m.role, m.text, Array.isArray(m.attachments) ? m.attachments : [], index);
+    historyMessage(m, index);
     cost += m.costUsd || 0;
   }
-  state.renderedMessageCount = Array.isArray(s.messages) ? s.messages.length : 0;
-  state.renderedCounts.set(id, state.renderedMessageCount);
+  rememberHistory(s, id);
   state.cost = cost;
   updateCost();
   updateSessions();
   state.remoteRunning = Boolean(s.liveActive);
   if (s.liveActive) {
-    show($("cancel"), true);
-    // ponytail: aprovação pedida em segundo plano só aparece se a execução for reaberta pelo servidor; hoje fica aguardando.
-    $("runStatus").textContent = "Executando em segundo plano...";
-    // Execução que esta janela não começou (retomada após reiniciar, outra janela, celular): mostra o "pensando" mesmo assim.
-    const liveMeta = ensureLiveRunMeta(id);
-    if (!liveMeta.active) Object.assign(liveMeta, { active: true, events: [], realStatus: "", startedAt: Date.now() });
-    restoreLiveProgress(id);
-    renderProgressTasks(s.taskList);
-    const poll = async () => {
-      if (state.current !== id || state.running) return;
-      const r = await request("/api/sessions/" + id).catch(() => null);
-      if (state.current !== id || state.running) return;
-      state.remoteRunning = Boolean(r?.liveActive);
-      syncLiveSnapshot(r);
-      if (Array.isArray(r?.agents) && document.activeElement?.id !== "agentMessageInput") {
-        const before=JSON.stringify(state.agents.map((agent)=>[agent.id,agent.updatedAt,agent.events?.length]));
-        const after=JSON.stringify(r.agents.map((agent)=>[agent.id,agent.updatedAt,agent.events?.length]));
-        if(before!==after)setSessionAgents(r.agents);
-      }
-      show($("cancel"), state.remoteRunning);
-      const renderedCount = state.renderedCounts.get(id) ?? state.renderedMessageCount;
-      if (r?.messages && r.messages.length > renderedCount) {
-        for (let i = renderedCount; i < r.messages.length; i += 1) {
-          const m = r.messages[i];
-          message(m.role, m.text, Array.isArray(m.attachments) ? m.attachments : [], i);
-        }
-        state.renderedMessageCount = r.messages.length;
-        state.renderedCounts.set(id, r.messages.length);
-      }
-      if (!r || r.liveActive) setTimeout(poll, 1500);
-      else loadSession(id);
-    };
-    setTimeout(poll, 3000);
+    followRemoteSession(s, id, epoch);
     return;
   }
   state.remoteRunning = false;
@@ -772,7 +856,7 @@ async function loadSession(id) {
   }
   if (s.pendingPrompt && !state.running) {
     const claim = await request("/api/sessions/" + encodeURIComponent(id) + "/claim-pending", { method: "POST" });
-    if (claim.claimed && claim.prompt) {
+    if (state.current === id && viewEpoch === epoch && !state.running && claim.claimed && claim.prompt) {
       history.replaceState({}, "", "/");
       $("prompt").value = claim.prompt;
       await send();
@@ -841,11 +925,13 @@ function newSession() {
   saveDraft();
   viewEpoch += 1;
   detachRun();
+  if (state.remoteRunning) endProgress();
   state.current = null;
   state.remoteRunning = false;
   state.resumeInterrupted = false;
   state.editReplayIndex = null;
   state.renderedMessageCount = 0;
+  state.historySnapshot = null;
   setPromptHistory(null);
   restoreDraft("new");
   state.cost = 0;
@@ -1159,6 +1245,10 @@ function recoverInterruptedSessionsAtBoot() {
   });
 }
 async function send() {
+  const sendingEpoch = viewEpoch;
+  sendingViews.set(sendingEpoch, (sendingViews.get(sendingEpoch) || 0) + 1);
+  historySendVersion += 1;
+  try {
   await stopDictationForSend();
   const resumeInterrupted = Boolean(state.resumeInterrupted);
   const prompt = resumeInterrupted ? "Retomar execução interrompida" : $("prompt").value.trim();
@@ -1367,6 +1457,10 @@ async function send() {
     setRunning(false);
     await loadSession(streamSessionId).catch(() => refresh().catch(() => {}));
     show($("pending"), false);
+  }
+  } finally {
+    const count = (sendingViews.get(sendingEpoch) || 1) - 1;
+    if (count > 0) sendingViews.set(sendingEpoch, count); else sendingViews.delete(sendingEpoch);
   }
 }
 function lines(id) {
@@ -1609,12 +1703,20 @@ async function selectProviderModel(nextModel, nextProvider) {
       body: JSON.stringify({ ...state.config, provider: nextProvider, ...modelPatch }),
     });
     const noticeText = "Modelo alterado para " + modelLabel(nextModel) + (state.running ? " — passa a valer no próximo turno." : ".");
-    if (state.current) {
-      await request("/api/sessions/" + encodeURIComponent(state.current) + "/notice", {
+    const noticeSessionId = state.current;
+    if (noticeSessionId) {
+      const noticeEpoch = viewEpoch;
+      const saved = await request("/api/sessions/" + encodeURIComponent(noticeSessionId) + "/notice", {
         method: "POST", body: JSON.stringify({ text: noticeText, kind: "model-change", model: nextModel })
-      }).catch(() => {});
-    }
-    message("system", noticeText);
+      }).catch(() => null);
+      if (saved?.item && state.current === noticeSessionId && viewEpoch === noticeEpoch) {
+        const signature = historySignature(saved.item);
+        if (!state.historySnapshot?.signatures.includes(signature)) {
+          const row = message("system", noticeText);
+          row.dataset.persistedNotice = signature;
+        }
+      }
+    } else if (!state.current) message("system", noticeText);
     keepProgressLast();
     show($("modelPopover"), false);
     await refresh();
@@ -2357,16 +2459,22 @@ window.noctanDesktop?.onHandoff?.(async ({ sessionId } = {}) => {
   await refresh();
   await loadSession(sessionId);
 });
-setInterval(async () => {
-  if (document.hidden) return;
-  const summaries = await request("/api/sessions-summary").catch(() => null);
-  if (!summaries) return;
-  state.sessions = summaries.map((summary) => {
-    const existing = state.sessions.find((session) => session.id === summary.id);
-    return existing ? { ...existing, ...summary } : summary;
-  });
-  updateSessions();
-}, 2500);
+let summaryPollBusy = false;
+async function refreshSessionSummaries() {
+  if (document.hidden || summaryPollBusy) return;
+  summaryPollBusy = true;
+  try {
+    const summaries = await request("/api/sessions-summary").catch(() => null);
+    if (!Array.isArray(summaries)) return;
+    state.sessions = summaries.map(summary => {
+      const existing = state.sessions.find(session => session.id === summary.id);
+      return existing ? { ...existing, ...summary } : summary;
+    });
+    updateSessions();
+    await syncIdleCurrentHistory(summaries.find(summary => summary.id === state.current));
+  } finally { summaryPollBusy = false; }
+}
+setInterval(() => refreshSessionSummaries().catch(() => {}), 2500);
 refresh()
   .then(async () => {
     const requested = new URLSearchParams(location.search).get("session");

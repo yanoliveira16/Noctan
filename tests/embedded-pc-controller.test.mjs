@@ -42,7 +42,7 @@ test("embedded PC Controller replaces stale external definitions", () => {
 });
 
 test("both OpenAI and Claude receive embedded PC Controller with or without Relay", async () => {
-  const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
+  const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   // Evaluate the actual definitions handed to each provider, not a hardcoded
   // reproduction. An optional connector must not displace the local controller.
   const openai = server.match(/await runOpenAI\(\{[\s\S]*?mcpServers:\s*(\{[^{}]*\})/);
