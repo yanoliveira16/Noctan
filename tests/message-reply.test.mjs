@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {messageReplyReference,resolveMessageReply,withMessageReply,replySwipeDirection,bindReplyGesture} from "../public/message-reply.js";
+import {messageReplyReference,resolveMessageReply,withMessageReply,replySwipeDirection,bindReplyGesture,validatedReplyHistory} from "../public/message-reply.js";
 const a={role:"assistant",at:"2026-12-28T00:00:00.000Z",text:"Original"};
 const s={id:"s1",projectId:"p1",messages:[a]};
 const r=messageReplyReference(a,0,s.id,s.projectId);
@@ -83,4 +83,35 @@ test("HTTP static gate serves actual reply module with JS MIME and nosniff",asyn
   await serve({writeHead:(s,h)=>{status=s;headers=h},end:data=>body=data},"/message-reply.js");
   assert.equal(status,200);assert.equal(headers["content-type"],"text/javascript; charset=utf-8");assert.equal(headers["x-content-type-options"],"nosniff");
   assert.equal(body.toString(),readFileSync(new URL("../public/message-reply.js",import.meta.url),"utf8"));
+});
+
+test("rebuild authoritative history; future, edited, cross-project, missing target fail closed",()=>{
+ const m={role:"user",text:"Resposta",at:"2026-12-28T00:02:00Z",replyTo:{...r,text:"fake saved"}};
+ const verified=validatedReplyHistory(s,[a,m]);
+ assert.equal(verified[1].replyTo.text,a.text);
+ assert.throws(()=>validatedReplyHistory(s,[m,a]),/indisponível/);
+ assert.throws(()=>validatedReplyHistory(s,[m]),/indisponível/);
+ assert.throws(()=>validatedReplyHistory(s,[{...a,editedAt:"edited"},m]),/indisponível/);
+ assert.throws(()=>validatedReplyHistory({...s,projectId:"p2"},[a,m]),/indisponível/);
+ assert.equal(withMessageReply(verified[1].text,verified[1].replyTo).match(/Referência escolhida/g).length,1);
+ assert.deepEqual(validatedReplyHistory(s,[a]),[a]);
+});
+test("OpenAI rebuild reserves quote budget despite long user message",async()=>{
+ const {rebuildOpenAIProjectPrompt}=await import("../projects.mjs");
+ const m={role:"user",text:"x".repeat(40000),at:"2026-12-28T00:02:00Z",replyTo:r};
+ const verified=validatedReplyHistory(s,[a,m]);
+ const prompt=rebuildOpenAIProjectPrompt("Continue",verified);
+ const records=JSON.parse(prompt.split("\n")[1]);
+ assert.equal(records[1].text.length,2000);assert.deepEqual(records[1].quotedHistory,{role:"assistant",at:a.at,text:"Original"});
+ assert.ok(!prompt.includes("sessionId"));
+});
+test("follow-up emptiness is checked after attachment storage and before mutation",()=>{
+ const src=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+ const fn=src.slice(src.indexOf("async function pushLiveFollowUp"),src.indexOf("async function pushLiveFollowUp")+5000);
+ const save=fn.indexOf("const savedAttachments=await saveAttachments(inputAttachments)");
+ const check=fn.indexOf("if(!text&&!savedAttachments.length)");
+ const mutate=fn.indexOf("running.segmentBreakRequested = true");
+ assert.ok(save>=0&&save<check&&check<mutate);
+ assert.equal((src.match(/withMessageReply\(m.text,m.replyTo\)/g)||[]).length,2);
+ assert.ok(src.includes("validatedReplyHistory(s,projectVisibleHistory(s,historyBeforeCurrent),sensitiveText)"));
 });
