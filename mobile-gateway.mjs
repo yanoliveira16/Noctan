@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { mkdir } from "node:fs/promises";
 import { loadSecret, saveSecret } from "./secure-key.mjs";
-import {mobileProjectRoute,projectProxyHeaders,authenticateMobileBearer,readMobileProjectBody} from "./mobile-project-access.mjs";
+import {mobileProjectRoute,projectProxyHeaders,authenticateMobileBearer,readMobileProjectBody,localPairingRequest} from "./mobile-project-access.mjs";
 
 const DATA = process.env.NOCTAN_DATA_DIR || join(homedir(), "AppData", "Roaming", "Noctan", "data");
 const TOKEN_FILE = join(DATA, "mobile-token.dpapi");
 const PORT = Number(process.env.NOCTAN_MOBILE_PORT || 4178);
+const DESKTOP_PORT = Number(process.env.PORT || 4177);
 const HOST = "0.0.0.0";
 
 await mkdir(DATA, { recursive: true });
@@ -35,9 +36,23 @@ function cors(res) {
   res.setHeader("Access-Control-Expose-Headers", "content-type");
 }
 
-function isLoopback(req) {
-  const ip = String(req.socket.remoteAddress || "");
-  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+// The local pairing handler deliberately runs before wildcard CORS for the
+// Bearer-authenticated mobile API. Never reflect arbitrary Origin.
+function handleLocalPairing(req,res){
+  res.setHeader("Cache-Control","no-store");
+  res.setHeader("Vary","Origin");
+  if(!localPairingRequest(req,PORT,DESKTOP_PORT)){
+    res.writeHead(403,{"content-type":"application/json; charset=utf-8"});
+    res.end(JSON.stringify({error:"Pareamento disponível apenas no Noctan local."}));
+    return;
+  }
+  if(req.headers.origin)res.setHeader("Access-Control-Allow-Origin",req.headers.origin);
+  if(req.method==="OPTIONS"){
+    res.setHeader("Access-Control-Allow-Methods","GET");
+    res.writeHead(204);res.end();return;
+  }
+  res.writeHead(200,{"content-type":"application/json; charset=utf-8"});
+  res.end(JSON.stringify({port:PORT,token}));
 }
 
 function proxy(req, res, route=null, body=null) {
@@ -59,13 +74,10 @@ function proxy(req, res, route=null, body=null) {
 }
 
 const server = http.createServer(async (req, res) => {
+  let url;try{url=new URL(req.url || "/", "http://localhost");}catch{res.writeHead(400);return res.end();}
+  if(url.pathname==="/pairing")return handleLocalPairing(req,res);
   cors(res);
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
-  let url;try{url=new URL(req.url || "/", "http://localhost");}catch{res.writeHead(400);return res.end();}
-  if (url.pathname === "/pairing" && req.method === "GET" && isLoopback(req)) {
-    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-    return res.end(JSON.stringify({ port: PORT, token }));
-  }
   const auth = String(req.headers.authorization || "");
   if (!authenticateMobileBearer(auth,token)) {
     res.writeHead(401, { "content-type": "application/json; charset=utf-8" });
@@ -92,4 +104,5 @@ server.on("error", (error) => console.error("[mobile-gateway]", error));
 server.listen(PORT, HOST, () => console.log("[Noctan Mobile] gateway em " + HOST + ":" + PORT));
 
 export function getMobilePairingToken() { return token; }
+
 

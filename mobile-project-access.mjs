@@ -9,6 +9,27 @@ const movePattern=new RegExp("^/api/sessions/("+ID+")/project$");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export const isLoopback=address=>["127.0.0.1","::1","::ffff:127.0.0.1"].includes(String(address||""));
 export const authenticateMobileBearer=(auth,token)=>typeof token==="string"&&token.length>=32&&same(auth,"Bearer "+token);
+// Pairing is local provisioning, unlike the Bearer-authenticated Android API.
+// A loopback proxy alone is not proof of local origin; reject forwarded
+// requests and alternate hosts/origins. A transparent proxy that rewrites all
+// of these cannot be distinguished from a local CLI; never expose /pairing
+// through such a proxy or tunnel.
+export function localPairingRequest(req,mobilePort=4178,desktopPort=4177) {
+  const h=req.headers||{},raw=req.url;
+  if(raw!=="/pairing"||!["GET","OPTIONS"].includes(req.method)||!isLoopback(req.socket?.remoteAddress))return false;
+  if(!["127.0.0.1","localhost","[::1]"].some(name=>h.host===name+":"+mobilePort))return false;
+  if(["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto","x-forwarded-port","x-real-ip","cf-connecting-ip"].some(k=>Object.hasOwn(h,k)))return false;
+  const origins=["127.0.0.1","localhost","[::1]"].map(name=>"http://"+name+":"+desktopPort);
+  if(Object.hasOwn(h,"origin")){
+    if(!origins.includes(h.origin))return false;
+  }else{
+    // No-Origin local internal callers (curl, scripts) continue working.
+    // Browser cross-site navigation without Origin must not get the secret.
+    if(h.referer||h["sec-fetch-site"]==="cross-site"||req.method==="OPTIONS")return false;
+  }
+  if(req.method==="OPTIONS"&&(h["access-control-request-method"]!=="GET"||h["access-control-request-headers"]))return false;
+  return true;
+}
 export function mobileProjectRoute(method,raw) {
   if(typeof raw!=="string"||raw.length>260||!raw.startsWith("/")||/[?%#\\]/.test(raw)||raw.split("/").some(x=>x==="."||x===".."))return null;
   if(raw==="/api/projects")return method==="GET"?{action:"list"}:method==="POST"?{action:"create"}:null;
@@ -67,3 +88,4 @@ export async function readMobileProjectBody(req,action) {
   if(!validateMobileProjectBody(action,value))throw Error("Campos não permitidos no projeto móvel. Configure a pasta no computador.");
   return Buffer.from(JSON.stringify(value));
 }
+
