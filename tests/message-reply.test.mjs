@@ -68,3 +68,19 @@ test("replay uses saved authoritative reference once; recovery and other executi
  assert.ok(app.includes("const attachments = [...state.attachments];"));
  assert.equal(withMessageReply("voice or attachment",null),"voice or attachment");
 });
+
+test("HTTP static gate serves actual reply module with JS MIME and nosniff",async()=>{
+  const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+  const source=server.substring(server.indexOf("async function staticFile("),server.indexOf("async function migrateL"));
+  const allow=server.match(/req\.method === "GET" &&\s*(\[[^\n]+\])\.includes\(path\)\s*\)\s*return await staticFile/);
+  assert.ok(allow,"real GET gate exists");
+  const paths=JSON.parse(allow[1]);
+  assert.ok(paths.includes("/message-reply.js"));
+  const {readFile}=await import("node:fs/promises"),{join}=await import("node:path"),{fileURLToPath}=await import("node:url");
+  const base=fileURLToPath(new URL("..",import.meta.url));
+  const serve=new Function("join","BASE","PORT","readFile","json",source+"\nreturn staticFile;")(join,base,4177,readFile,()=>assert.fail("unexpected 404"));
+  let status,headers,body;
+  await serve({writeHead:(s,h)=>{status=s;headers=h},end:data=>body=data},"/message-reply.js");
+  assert.equal(status,200);assert.equal(headers["content-type"],"text/javascript; charset=utf-8");assert.equal(headers["x-content-type-options"],"nosniff");
+  assert.equal(body.toString(),readFileSync(new URL("../public/message-reply.js",import.meta.url),"utf8"));
+});
