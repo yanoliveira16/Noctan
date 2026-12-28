@@ -299,6 +299,7 @@ async function deleteSessionById(id) {
   try {
     const onDisk = withoutDeletedSessions(await loadJson(SESSIONS, {}));
     if (!onDisk[id] && !sessions[id]) return false;
+    if (isProjectCoordinator(onDisk[id]) || projectLaunching.has(id)) throw Error("Não é possível apagar o coordenador do projeto ou uma conversa em execução.");
     deletedSessions[id] = new Date().toISOString();
     await saveJson(DELETED_SESSIONS, deletedSessions);
     delete onDisk[id];
@@ -912,7 +913,7 @@ async function runAgent(req, res) {
   active.set(id, { ctrl, res, query: null, pendingInputs: [], provider, autoApproveAll: false, segmentBreakRequested: false, segmentStart: 0 });
   const propose = async input => {
     if(ctrl.signal.aborted||!coordinatorRun)throw new ProjectError(403,"Coordenador indisponível.");
-    return await persistProposals(runProject.id,id,input);
+    return await persistProposals(runProject.id,id,input,runProject.updatedAt);
   };
   const inspect = async () => {
     if(ctrl.signal.aborted||!coordinatorRun)throw new ProjectError(403,"Coordenador indisponível.");
@@ -970,7 +971,7 @@ async function runAgent(req, res) {
         });
       };
       const result = await runOpenAI({
-        apiKey: process.env.OPENAI_API_KEY,
+        apiKey: providerKey,
         model: dispatch?.model || config.openaiModel,
         effort: dispatch?.effort || config.effort,
         prompt: projectPrompt(openAIProjectPrompt,excerpts),
@@ -1396,9 +1397,10 @@ function serializeProjectChange(fn) {
 function syncProjectSessions() {
   return loadJson(SESSIONS,{}).then(d=>{sessions=withoutDeletedSessions(mergeSessions(sessions,d));});
 }
-async function persistProposals(projectIdValue,parentId,input) {
+async function persistProposals(projectIdValue,parentId,input,expectedRevision) {
   return serializeProjectChange(async()=>{
     const project=await selectedProject(projects,projectIdValue);
+    if(expectedRevision!==undefined&&project.updatedAt!==expectedRevision)throw new ProjectError(409,"O contexto do projeto mudou. Peça novas propostas no coordenador.");
     await requireHandoffWorkspace(project);
     await syncProjectSessions();
     const coordinator=sessions[parentId];
