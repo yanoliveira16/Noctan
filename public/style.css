@@ -1643,3 +1643,21 @@ main>.composer,main.projectBoardOpen:not(.agentsOpen)>.composer{width:min(870px,
 .boardThreadExtras{padding-bottom:2px}
 .boardThreadExtras .boardArtifactCopy small{display:none}
 @media(max-width:600px){main>.composer,main.projectBoardOpen:not(.agentsOpen)>.composer{width:calc(100% - 24px)}}
+
+/* Reply to a persisted message; mouse handle preserves selectable text. */
+.message.replyable{position:relative;touch-action:pan-y;transform:translateX(var(--reply-drag,0px))}
+.message.user.replyable,main.projectBoardOpen:not(.agentsOpen) .message.user.replyable{padding-right:69px}
+.message.assistant.replyable,main.projectBoardOpen:not(.agentsOpen) .message.assistant.replyable{padding-right:35px}
+.messageReply{position:absolute;top:8px;right:8px;width:29px;height:29px;padding:0;border:0;border-radius:7px;background:transparent;color:#9a9a9f;font-size:20px;cursor:grab;opacity:0;touch-action:pan-y}
+.message.user .messageReply{right:36px}
+.message.replyable:hover .messageReply,.message.replyable:focus-within .messageReply,.messageReply:focus-visible{opacity:1}
+.messageReply:hover,.messageReply:focus-visible,.replyCancel:hover{background:#454545;color:#fff}
+.messageReply:active{cursor:grabbing}
+.messageQuote{border:0;border-left:3px solid #b99962;background:#ffffff08;border-radius:6px;margin:0 0 8px;padding:7px 10px;display:grid;gap:3px;min-width:0;color:#bdbdbd;font-size:13px;line-height:1.4}
+.messageQuote strong{font-size:12px;color:#e1d2b8}
+.messageQuote span{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.replyPreview{display:flex;align-items:center;gap:8px;padding:8px 10px;background:#242424;border:1px solid #474747;border-radius:14px;margin-bottom:5px;min-width:0}
+.replyPreview[hidden]{display:none!important}
+.replyPreview .messageQuote{flex:1;margin:0}
+.replyCancel{flex:0 0 30px;height:30px;border:0;border-radius:7px;color:#ccc;background:transparent;font-size:22px;cursor:pointer}
+@media (hover:none),(pointer:coarse){.messageReply{opacity:1}}
