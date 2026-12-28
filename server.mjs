@@ -763,7 +763,7 @@ function inFlightIsRecent(session) {
   return Number.isFinite(stamp) && Date.now() - stamp <= BOOT_RECOVERY_MAX_AGE_MS;
 }
 function bootRecoveryEligible(session) {
-  return (!isProjectWorker(session) || session.projectResumeAllowed === true) && Boolean(session?.inFlight) && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
+  return (!isProjectWorker(session) || session.projectResumeAllowed === true) && session?.inFlight?.bootRecoveryVersion === 1 && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
 }
 function send(res, type, data) {
   if (!res.writableEnded)
@@ -919,6 +919,9 @@ async function runAgent(req, res) {
   });
   s.updatedAt = new Date().toISOString();
   s.inFlight = {
+    // Only checkpoints created by this recovery-aware version may wake on boot.
+    // Legacy records remain visible and can be resumed explicitly without migration.
+    bootRecoveryVersion: 1,
     provider,
     startedAt: s.inFlight?.startedAt || s.updatedAt,
     lastCheckpointAt: s.updatedAt,

@@ -122,7 +122,10 @@ test("native chrome command is not rewritten to third-party browser MCP", () => 
 test("switching/opening a chat never auto-resumes an inFlight run", () => {
   const block = app.slice(app.indexOf("async function loadSession"), app.indexOf("function updateCost"));
   assert.doesNotMatch(block, /await resumeInterruptedRun\(s\)/);
-  assert.match(block, /Execução interrompida — pronta para retomar/);
+  assert.match(block, /renderInterruptedStatus\(s,id,epoch\)/);
+  const recoveryView=app.slice(app.indexOf("function renderInterruptedStatus("),app.indexOf("async function loadSession"));
+  assert.match(recoveryView, /Execução interrompida — pronta para retomar/);
+  assert.match(recoveryView, /Execução antiga preservada — não será retomada automaticamente/);
   assert.match(block, /historyMessage\(m, index\)/);
   const filter = app.slice(app.indexOf("function historyMessage"), app.indexOf("function rememberHistory"));
   assert.ok(filter);
