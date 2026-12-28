@@ -35,6 +35,8 @@ test("OpenAI only real temporary 429 with explicit provider retry-after; informa
  assert.equal(openai("rate_limit_exceeded",{"Retry-After":new Date(later).toUTCString()}).retryAt,new Date(later).toISOString());
  assert.equal(openai("rate_limit_exceeded",{"Retry-After":"soon"}).retryAt,null);
  assert.equal(openai("rate_limit_exceeded",{"Retry-After":"120","x-should-retry":"false"}).retryAt,null);
+ assert.equal(openai("rate_limit_exceeded",{"Retry-After":"120","x-should-retry":" false "}).retryAt,null);
+ assert.equal(openai("rate_limit_exceeded",{"Retry-After":"120","retry-after-ms":"999999999"}).retryAt,null);
  assert.equal(openaiLimitEvidence(error("rate_limit_exceeded",{"Retry-After":"120"},503),{now}),null);
 });
 test("OpenAI quota/spend/billing and unknown 429 are manual even with headers",()=>{
