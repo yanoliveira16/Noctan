@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decideApproval, RELAY_SERVER_NAME } from "../agent-relay-connector.mjs";
 
-const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
-const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("approval UI exposes run allow-all and persistent bypass-all", () => {
   assert.match(app, /Permitir tudo/);

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { decideApproval } from "../agent-relay-connector.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => (await readFile(new URL(path, root), "utf8")).replace(/\r\n/g, "\n");
 
 test("a new chat adopts the session id from the start event instead of opening another chat", async () => {
   const app = await read("public/app.js");

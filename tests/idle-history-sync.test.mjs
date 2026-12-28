@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
+const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const helpers = app.slice(app.indexOf("function historySignature"), app.indexOf("async function loadSession(id)"));
 const summaryPoll = app.slice(app.indexOf("let summaryPollBusy"), app.indexOf("setInterval(() => refreshSessionSummaries"));
 assert.ok(helpers && summaryPoll);
