@@ -49,6 +49,7 @@
       "openai-model-catalog.mjs",
       "agent-relay-connector.mjs",
       "agent-relay-hosted.mjs",
+      "agent-relay-wire.mjs",
       "relay-coordinator-notice.mjs",
       "mcp-client.mjs",
       "tunnel-manager.mjs",

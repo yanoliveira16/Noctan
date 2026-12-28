@@ -8,6 +8,7 @@ import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mj
 import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
+import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
 import { embeddedPcControllerDefinition, withEmbeddedPcController } from "./embedded-pc-controller.mjs";
@@ -1798,6 +1799,35 @@ try {
   console.warn(`Noctan: falha preparando PC Controller local: ${error.message}`);
 }
 const mcpPcController = localPcControllerProxy(embeddedPcControllerDefinition);
+// Existing coordinator only; no new session and no inference. The locked
+// sink revalidates consent and project membership before each durable note.
+const relayInbox = createHostedInboxManager({
+  connector:agentRelay,
+  settingsStore:createLocalRelayLedger(join(DATA,"relay-inbox-settings.json")),
+  ledgerStore:createLocalRelayLedger(join(DATA,"relay-inbox-ledger.json")),
+  resolveCoordinator:async(projectId,sessionId)=>{
+    try {
+      const project=await selectedProject(projects,projectId);
+      await requireHandoffWorkspace(project);
+      await syncProjectSessions();
+      const s=sessions[sessionId];
+      if(!s||deletedSessions[sessionId]||active.has(sessionId)||projectStarting.has(sessionId)||
+         s.projectId!==project.id||s.projectRole!=="coordinator"||sessionId!==coordinatorId(project.id))return null;
+      return {id:s.id,projectId:project.id,projectRole:s.projectRole,workspaceConnected:true,archived:false};
+    } catch{return null;}
+  },
+  appendNotice:appendCoordinatorRelayNotice,
+});
+async function relayInboxView(){
+  const choices=[];
+  await syncProjectSessions();
+  for(const p of await projects.list()){
+    const id=coordinatorId(p.id), s=sessions[id];
+    if(!s||s.projectRole!=="coordinator"||s.projectId!==p.id||deletedSessions[id]||p.archived)continue;
+    try{await requireHandoffWorkspace(p);choices.push({id:p.id,name:p.name});}catch{}
+  }
+  return {...relayInbox.status(),projects:choices};
+}
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -1831,14 +1861,33 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" });
         return res.end("Volte ao Noctan para conferir o estado da conexão com Agent Relay.");
       }
-      if (req.method === "GET" && path === "/api/connectors/agent-relay/status") return json(res, 200, agentRelay.status());
+      if (req.method === "GET" && path === "/api/connectors/agent-relay/status") return json(res, 200, {...agentRelay.status(),pollingActive:relayInbox.status().pollingActive});
+      if(req.method==="GET"&&path==="/api/connectors/agent-relay/inbox-settings")return json(res,200,await relayInboxView());
       if (req.method === "POST") {
         if(path==="/api/connectors/agent-relay/inbox-diagnostic"){
           if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Diagnóstico apenas na interface local."});
           try {return json(res,200,await agentRelay.inspectInbox());}catch{return json(res,409,{error:"Diagnóstico da caixa indisponível."});}
         }
-        if (path === "/api/connectors/agent-relay/connect") return json(res, 200, await agentRelay.connect());
-        if (path === "/api/connectors/agent-relay/disconnect") return json(res, 200, await agentRelay.disconnect());
+        if(path==="/api/connectors/agent-relay/inbox-configure"||path==="/api/connectors/agent-relay/inbox-disable"){
+          if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Configure apenas na interface local."});
+          try {
+            if(path.endsWith("inbox-disable"))await relayInbox.disable();
+            else await relayInbox.configure(await readBody(req));
+            return json(res,200,await relayInboxView());
+          }catch(e){
+            const safe=typeof e?.code==="string"&&/^relay-[a-z-]+$/.test(e.code)?e.code:"relay-inbox-failed";
+            return json(res,409,{code:safe,error:"Recepção não configurada. Confira a rota e o teste."});
+          }
+        }
+        if (path === "/api/connectors/agent-relay/connect") {
+          return json(res,200,await agentRelay.connect());
+        }
+        if (path === "/api/connectors/agent-relay/disconnect") {
+          let inboxWarning=false;
+          try{await relayInbox.disable();}catch{inboxWarning=true;}
+          const result=await agentRelay.disconnect();
+          return json(res,200,{...result,...(inboxWarning?{inboxWarning:"relay-inbox-settings-write-failed"}:{})});
+        }
       }
       return json(res, 404, { error: "Rota não encontrada" });
     }
@@ -2272,7 +2321,7 @@ async function recoverInterruptedSessionsForThisBoot() {
 }
 server.listen(PORT, HOST, () => {
   console.log(`Noctan disponível em http://${HOST}:${PORT}`);
-  agentRelay.restore().catch(() => {});
+  agentRelay.restore().then(()=>relayInbox.restore()).catch(() => {});
   setTimeout(() => recoverInterruptedSessionsForThisBoot().catch(() => {}), 350);
 });
 const { WebSocketServer } = await import("ws");

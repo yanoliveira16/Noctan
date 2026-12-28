@@ -36,6 +36,7 @@
         <header>
           <div>
             <div class="titleRow">
+              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Mostrar navegação" aria-label="Mostrar navegação" aria-expanded="false" hidden>☰</button>
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
               <button id="projectBoardToggle" class="ghost" type="button" hidden>Threads do projeto</button>
@@ -52,6 +53,7 @@
               ◔ Uso · <span id="cost">US$ 0,0000</span>
             </button>
             <button id="discoverBtn" class="ghost">↻ Recursos</button>
+            <button id="projectFocusSettings" class="ghost projectFocusButton" type="button" title="Personalização" aria-label="Personalização" hidden>⚙</button>
           </div>
         </header>
         <aside id="agentsPanel" class="agentsPanel" hidden>
@@ -68,12 +70,23 @@
         </aside>
 
         <aside id="projectBoard" class="projectBoard" aria-label="Painel do projeto" hidden>
-          <div class="boardHeader"><div><small>PROJETO · COORDENA&Ccedil;&Atilde;O</small><strong id="projectBoardName"></strong></div><button id="projectBoardClose" class="ghost" aria-label="Fechar painel" type="button">×</button></div>
-          <div class="boardTabs"><button id="projectBoardThreadsTab" type="button" class="selected">Threads</button><button id="projectBoardContextTab" type="button">Contexto</button><button id="projectBoardAdd" type="button" title="Propor tarefa">+</button></div>
-          <input id="projectBoardSearch" class="search" placeholder="Buscar threads" aria-label="Buscar threads" />
+          <div class="boardHeader">
+            <div class="boardTabs" role="group" aria-label="Seções do projeto">
+              <button id="projectBoardThreadsTab" type="button" class="selected" aria-pressed="true">Threads <span id="projectBoardThreadCount" class="boardCount">0</span></button>
+              <button id="projectBoardContextTab" type="button" aria-pressed="false">Contexto</button>
+            </div>
+            <div class="boardHeaderActions">
+              <button id="projectBoardAdd" type="button" title="Propor tarefa" aria-label="Propor tarefa">+</button>
+              <button id="projectBoardExpand" type="button" title="Ampliar painel" aria-label="Ampliar painel" aria-pressed="false">↗</button>
+              <button id="projectBoardClose" type="button" title="Recolher painel" aria-label="Recolher painel">›</button>
+            </div>
+          </div>
+          <div class="boardIdentity"><span class="boardProjectMark" aria-hidden="true">◈</span><strong id="projectBoardName"></strong></div>
+          <div id="projectBoardSearchRow" class="boardSearchRow"><span aria-hidden="true">⌕</span><input id="projectBoardSearch" class="search" placeholder="Buscar threads..." aria-label="Buscar threads" /></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
+          <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
           <div id="projectBoardContent" class="boardContent"></div>
-          <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><small id="projectBoardLimit"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
+          <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
         </aside>
         <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
           <div class="projectsScreen">
@@ -274,8 +287,30 @@
           <p>Coloque o Noctan no mesmo workspace dos seus outros agentes. Conecte sua conta pelo OAuth oficial do Agent Relay e confira o workspace e o nome do agente antes de aprovar no navegador.</p>
           <p id="relayDetails" class="hint" aria-live="polite">Aguarde a consulta ao serviço local.</p>
           <p id="relayIdentity" class="connectorNote" hidden></p>
-          <p class="connectorNote">A recepção automática permanece desligada até validar uma mensagem real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
+          <p class="connectorNote">A recepção automática precisa de uma rota autorizada e de um teste real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
           <button id="relayDiagnostic" class="ghost" type="button" hidden>Diagnosticar caixa de entrada (sem ACK)</button><pre id="relayDiagnosticOutput" class="connectorNote" style="white-space:pre-wrap;max-height:220px;overflow:auto" hidden></pre>
+          <fieldset id="relayInboxSettings" class="connectorNote" hidden>
+            <legend>Recepção automática no coordenador</legend>
+            <p id="relayInboxState" aria-live="polite">Não configurado</p>
+            <p>Consulta a caixa a cada 60 segundos enquanto o Noctan estiver aberto. Somente DMs diretas autorizadas, como avisos; nenhuma IA ou resposta automática.</p>
+            <label for="relayInboxProject">Projeto com coordenador existente</label>
+            <select id="relayInboxProject"></select>
+            <label for="relayInboxSender">Nome ou endereço exato do agente remetente</label>
+            <input id="relayInboxSender" type="text" maxlength="128" autocomplete="off">
+            <label for="relayInboxSenderId">ID do remetente no roster do Agent Relay</label>
+            <input id="relayInboxSenderId" type="text" maxlength="512" autocomplete="off">
+            <div id="relayInboxCalibration">
+              <p>Primeira configuração: peça ao agente autorizado para enviar uma DM nova de teste, sem thread, e obtenha os IDs do recibo. Informe só os dados dessa DM; não copie tokens.</p>
+              <label for="relayInboxMessageId">Message ID do teste</label><input id="relayInboxMessageId" type="text" maxlength="512" autocomplete="off">
+              <label for="relayInboxDeliveryId">Delivery ID do teste</label><input id="relayInboxDeliveryId" type="text" maxlength="512" autocomplete="off">
+              <label for="relayInboxMarker">Texto único exato do teste</label><input id="relayInboxMarker" type="text" maxlength="512" autocomplete="off">
+              <label><input id="relayInboxAck" type="checkbox"> Autorizo reconhecer somente esta DM depois de salvar o aviso no coordenador.</label>
+            </div>
+            <label><input id="relayInboxConsent" type="checkbox"> Autorizo receber DMs deste agente neste projeto, como avisos sem execução automática.</label>
+            <div id="relayInboxRoutes" aria-live="polite"></div>
+            <button id="relayInboxConfigure" class="primary" type="button">Verificar e ativar rota</button>
+            <button id="relayInboxDisable" class="ghost" type="button">Desativar todas as rotas</button>
+          </fieldset>
           <a id="relayAuthorization" class="connectorAuthorization" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Continuar autorização no navegador ↗</a>
           <div class="actions connectorActions"><button id="relayRefresh" class="ghost" type="button">Atualizar status</button><button id="relayDisconnect" class="ghost" type="button" hidden>Desconectar</button><button id="relayConnect" class="primary" type="button" disabled>Conectar</button></div>
         </article>
