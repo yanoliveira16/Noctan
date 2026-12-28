@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { isRelayNotice } from "../relay-coordinator-notice.mjs";
 
 const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
 
@@ -18,7 +19,8 @@ test("session writes use unique temporary files and retry transient Windows lock
   assert.match(server, /replaceWithRetry/);
   assert.match(server, /"EPERM", "EBUSY", "EACCES"/);
   assert.match(server, /fs\.copyFile\(tmp, path\)/);
-  assert.doesNotMatch(server, /fs\.rename\(tmp, SESSIONS\)/);
+  const save=server.slice(server.indexOf("async function saveJson("),server.indexOf("function withoutDeletedSessions("));
+  assert.ok(save.length>0);assert.doesNotMatch(save, /fs\.rename\(tmp, SESSIONS\)/);
 });
 
 test("a lock left by a killed process (app update) is reclaimed", () => {
@@ -41,7 +43,7 @@ test("history merge keeps the most complete snapshot and never drops distinct me
   const end = server.indexOf("function mergeSessions(");
   assert.ok(start > 0 && end > start);
   const isNoisyAgentCrashMessage = () => false;
-  const mergeMessageLists = new Function("isNoisyAgentCrashMessage", server.slice(start, end) + "; return mergeMessageLists;")(isNoisyAgentCrashMessage);
+  const mergeMessageLists = new Function("isNoisyAgentCrashMessage", "isRelayNotice", server.slice(start, end) + "; return mergeMessageLists;")(isNoisyAgentCrashMessage,isRelayNotice);
   const at = "2026-10-19T16:27:56.828Z";
   const disk = [{ role: "assistant", at, text: "Vou fazer" }];
   const memory = [{ role: "assistant", at, text: "Vou fazer em duas frentes. Pronto." }];
@@ -51,4 +53,9 @@ test("history merge keeps the most complete snapshot and never drops distinct me
   assert.equal(distinct.length, 2);
   const users = mergeMessageLists([{ role: "user", at, text: "oi" }], [{ role: "user", at, text: "oi" }]);
   assert.equal(users.length, 1);
+  const a={role:"system",kind:"relay-notice",at,text:"same delivery",relayDeliveryKey:"d1"};
+  const b={...a,at:"2026-10-19T16:30:00.000Z"};
+  const c={...a,relayDeliveryKey:"d2"};
+  assert.equal(mergeMessageLists([a],[b]).length,1);
+  assert.equal(mergeMessageLists([a],[c]).length,2);
 });

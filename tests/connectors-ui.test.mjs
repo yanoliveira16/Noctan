@@ -151,3 +151,23 @@ test('Relay individual approval only permits or denies this call, general approv
   approval({id:'legacy-call',tool:'Read',input:{}});
   assert.equal(buttons().length,4);
 });
+
+test('verified hosted agent name/address appear; diagnosis is explicit POST, sanitized, and never enables reception', async ()=>{
+ const f=fixture([{status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',inboxAvailable:true,pollingActive:false},
+ {status:'observed-shape-only',acknowledged:false,input:{type:'object',fields:[{key:'properties',shape:{type:'object',value:'secret'}},{key:'private_name',shape:{type:'string'}}]},output:{type:'array',samples:[{type:'string',value:'secret-token'}]}}]);
+ f.view.show();await flushed();
+ assert.match(f.$('relayIdentity').textContent,/noctan-demo@cloud-1/);
+ assert.match(f.$('relayIdentity').textContent,/desligada/);
+ assert.equal(f.$('relayDiagnostic').hidden,false);
+ assert.equal(f.calls.length,1);
+ await f.view.diagnose();
+ assert.deepEqual(f.calls[1],[BASE+'/inbox-diagnostic','POST']);
+ assert.match(f.$('relayDiagnosticOutput').textContent,/properties/);
+ assert.doesNotMatch(f.$('relayDiagnosticOutput').textContent,/secret|private_name/);
+});
+test('unverified OAuth connection never renders claimed identity or enables diagnostic',async()=>{
+ const f=fixture([{status:'connected',identityState:'unverified',agentName:'fake-peer',agentAddress:'fake-peer@cloud',inboxAvailable:true}]);
+ f.view.show();await flushed();
+ assert.doesNotMatch(f.$('relayIdentity').textContent,/fake-peer/);assert.equal(f.$('relayDiagnostic').hidden,true);
+ await f.view.diagnose();assert.equal(f.calls.length,1);
+});

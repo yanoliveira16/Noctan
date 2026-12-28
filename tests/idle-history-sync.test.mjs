@@ -20,7 +20,7 @@ function fixture() {
   const calls=[], timers=[], rows=[], prompt={value:"Estou digitando",selectionStart:3,selectionEnd:6};
   const chat={scrollTop:0,clientHeight:120,get scrollHeight(){return rows.length*100;},
     querySelectorAll(selector){return selector===".message" ? rows.slice() : rows.filter(row=>row.dataset.persistedNotice);}};
-  const ui={chat,prompt,conversationTitle:{textContent:"Existing chat"},runStatus:{},cancel:{}};
+  const ui={chat,prompt,conversationTitle:{textContent:"Existing chat"},runStatus:{},cancel:{},send:{disabled:true}};
   function message(role,text,attachments,index) {
     const row={role,text,attachments,index,dataset:{},remove(){const i=rows.indexOf(this);if(i>=0)rows.splice(i,1);}};
     rows.push(row); chat.scrollTop=chat.scrollHeight; return row;
@@ -51,7 +51,7 @@ function fixture() {
   }
   function switchTo(id){api.select(id);rows.splice(0);const s=sessions.get(id);s.messages.forEach((m,i)=>message(m.role,m.text,[],i));api.rememberHistory(s,id);}
   function holdDetail(){let resolve;detailWait=new Promise(r=>resolve=r);return resolve;}
-  return {api,state,sessions,calls,timers,rows,prompt,chat,message,postNotice,switchTo,holdDetail,failDetail:()=>detailError=true,progressStarts:()=>progressStarts,progressEnds:()=>progressEnds};
+  return {api,state,sessions,calls,timers,rows,prompt,chat,ui,message,postNotice,switchTo,holdDetail,failDetail:()=>detailError=true,progressStarts:()=>progressStarts,progressEnds:()=>progressEnds};
 }
 const detailCalls = f => f.calls.filter(path=>path.startsWith("/api/sessions/"));
 
@@ -105,6 +105,7 @@ test("identical rendered model notice is reconciled instead of duplicated; edits
 test("external run attaches display-only, failed poll retries, finished snapshot keeps draft and never claims pendingPrompt",async()=>{
   const f=fixture();const s=f.sessions.get("A");s.liveActive=true;s.pendingPrompt="must NOT auto-run";
   await f.api.refreshSessionSummaries();assert.equal(f.state.remoteRunning,true);assert.equal(f.progressStarts(),1);assert.equal(f.timers.length,1);
+  assert.equal(f.ui.send.disabled,false);assert.equal(f.prompt.disabled,false);
   f.failDetail();await f.timers.shift()();assert.equal(f.state.remoteRunning,true);assert.equal(f.timers.length,1);
   s.liveActive=false;f.postNotice("remote finished");
   await f.timers.shift()();assert.equal(f.state.remoteRunning,false);assert.equal(f.progressEnds(),1);

@@ -173,7 +173,7 @@ test("actual provider argument builders attach same project guidance and excerpt
   const claude=src.slice(claudeStart,claudeEnd)+"\nreturn opts;";
   const project={id:"A",name:"project",instructions:"owner instructions",context:"owner context",shareThreadContext:true};
   const config={systemInstructions:"base",workspace:"/global",vault:"",mcpConfigPaths:[],openaiModel:"gpt",model:"sonnet",effort:"high"};
-  const scope={runOpenAI:x=>x,config,openAIProjectPrompt:"actual prompt",attachments:[],s:{},runWorkspace:"/project",projectPrompt,excerpts:[{role:"assistant",text:"peer excerpt"}],projectInstructions:projectSystemInstructions(project),embeddedPcControllerDefinition:()=>({}),relayDefinition:()=>({}),ctrl:{},askApproval:()=>{},send:()=>{},res:{},redact:x=>x,extra:[],resolveClaudeCodeExecutable:()=>undefined};
+  const scope={runOpenAI:x=>x,dispatch:null,coordinatorRun:false,providerKey:"mock-key",config,openAIProjectPrompt:"actual prompt",attachments:[],s:{},runWorkspace:"/project",projectPrompt,excerpts:[{role:"assistant",text:"peer excerpt"}],projectInstructions:projectSystemInstructions(project),embeddedPcControllerDefinition:()=>({}),relayDefinition:()=>({}),ctrl:{},askApproval:()=>{},send:()=>{},res:{},redact:x=>x,extra:[],resolveClaudeCodeExecutable:()=>undefined};
   const g=new Function(...Object.keys(scope),openai)(...Object.values(scope));
   const c=new Function(...Object.keys(scope),claude)(...Object.values(scope));
   assert.equal(c.cwd,"/project");assert.match(c.systemPrompt.append,/owner instructions/);assert.match(g.instructions,/owner context/);

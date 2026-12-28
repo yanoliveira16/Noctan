@@ -50,6 +50,8 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   let items = [], ready = false, error = "", pageOpen = false, detail = undefined, detailError = "", loadSequence = 0, detailSequence = 0;
   let editorId = null, moveId = null, editorSequence = 0, lastPageSignature = "";
   const collapsed = new Set();
+  let boardData=null,boardProject=null,boardTab="threads",boardClosed=false,boardInFlight=false,boardNext=0,boardError="",boardSignature="";
+  const boardSeen=new Set(),boardSelected=new Set();
   const find = id => items.find(project => project.id === id);
   const make = (tag, className = "", text) => {
     const el = doc.createElement(tag);
@@ -60,7 +62,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   const button = (text, className, click) => {
     const b = make("button", className, text); b.type = "button"; b.onclick = click; return b;
   };
-  const safeCall = async task => { try { await task(); } catch (err) { detailError = err.message || "Não foi possível concluir."; invalidate(); } };
+  const safeCall = async task => { try { await task(); } catch (err) { detailError = err.message || "Não foi possível concluir."; if(!pageOpen)boardError=detailError; invalidate(); } };
   const invalidate = () => { lastPageSignature = ""; render(); };
   const allGroups = term => groupProjectSessions(items, sessions(), term);
   const active = id => {
@@ -231,9 +233,9 @@ export function createProjectsView({doc = document, request, sessions, currentSe
         b.title = textOr(s.title,"Conversa sem título");
         if (s.liveActive) { const dot = make("span","projectRunDot"); dot.setAttribute("aria-label","Em execução"); row.append(dot); }
         const move = button("↗","projectRowMove",()=>showMove(s.id));
-        move.title="Mover conversa"; move.setAttribute("aria-label","Mover conversa"); move.disabled=active(s.id);
+        move.title="Mover conversa"; move.setAttribute("aria-label","Mover conversa"); move.disabled=active(s.id)||Boolean(s.projectRole);
         const del = button("×","sessionDelete",()=>safeCall(()=>deleteSession(s.id,textOr(s.title,"Conversa"))));
-        del.title="Apagar conversa"; del.setAttribute("aria-label","Apagar conversa"); del.disabled=active(s.id);
+        del.title="Apagar conversa"; del.setAttribute("aria-label","Apagar conversa"); del.disabled=active(s.id)||s.projectRole==="coordinator";
         row.append(b,move,del); container.append(row);
       }
       if (!group.sessions.length && !collapsed.has(id)) container.append(make("div","projectSidebarEmpty",search?"Nenhum resultado":"Nenhuma conversa"));
@@ -252,7 +254,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const label = [workspace, textOr(p?.repo)].filter(Boolean).join(" · ");
     $("workspaceLabel").textContent = label; $("workspaceLabel").title=label;
     $("threadProjectMove").hidden = !currentSession();
-    $("threadProjectMove").disabled = Boolean(currentSession() && active(currentSession()));
+    $("threadProjectMove").disabled = Boolean(currentSession() && (active(currentSession()) || sessions().find(s=>s.id===currentSession())?.projectRole));
     $("threadProjectMove").onclick = () => showMove(currentSession());
   }
   function projectIcon(name) { const icon=make("span","projectIcon",textOr(name,"?").trim().slice(0,2).toUpperCase()); icon.setAttribute("aria-hidden","true"); return icon; }
@@ -278,7 +280,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const icon=make("span","projectThreadIcon","◌"), label=make("span","projectThreadLabel");
     label.append(make("strong","",textOr(s.title,"Conversa sem título")),make("small","",s.liveActive?"Em execução":s.inFlight?"Interrompida":s.pendingPrompt?"Tarefa pendente":shortDate(s.updatedAt)||"Sem atividade recente"));
     left.append(icon,label);
-    const move=button("Mover","projectThreadMove",()=>showMove(s.id)); move.disabled=active(s.id);
+    const move=button("Mover","projectThreadMove",()=>showMove(s.id)); move.disabled=active(s.id)||Boolean(s.projectRole);
     move.title=move.disabled?"A conversa precisa estar parada":"Vincular a outro projeto ou separar";
     row.append(left,move); return row;
   }
@@ -298,6 +300,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     else {
       actions.append(button("Todos os projetos","ghost",()=>safeCall(openDirectory)));
       if(detail===null || (p&&!p.archived)) actions.append(button("+ Nova conversa","primary",()=>newThread(detail)));
+      if(p&&!p.archived) actions.append(button("Abrir coordenador","primary",()=>safeCall(()=>openCoordinator(p.id))));
       if(p) actions.append(button("Editar","ghost",()=>showEditor(p)));
     }
     hero.append(body,actions);root.append(hero);
@@ -337,7 +340,131 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     root.append(table);
     if(p) {const foot=make("div","projectDetailFooter");foot.append(button(p.archived?"Reativar projeto":"Arquivar projeto","ghost",()=>safeCall(()=>archiveProject(p))),make("small","","Arquivar não apaga conversas."));root.append(foot);}
   }
-  function render() { renderSidebar(); renderContext(); renderPage(); }
+  async function openCoordinator(id) {
+    if(!id||!find(id)||find(id).archived)return;
+    const r=await request("/api/projects/"+encodeURIComponent(id)+"/coordinator",{method:"POST",body:"{}"});
+    if(r?.projectId!==id||typeof r.sessionId!=="string")throw Error("O servidor não confirmou o coordenador.");
+    boardClosed=false; boardNext=0; await openThread(r.sessionId);
+  }
+  async function refreshBoard(force=false) {
+    const id=currentProjectId();
+    if(!$("projectBoard")||!id||pageOpen||boardClosed||boardInFlight||(!force&&Date.now()<boardNext))return;
+    boardInFlight=true;boardNext=Date.now()+2500;
+    try {
+      const r=await request("/api/projects/"+encodeURIComponent(id)+"/board");
+      if(id!==currentProjectId()||r.projectId!==id)return;
+      boardData=r;boardError="";
+      for(const task of r.threads||[])if(task.queued&&!boardSeen.has(task.id)){boardSeen.add(task.id);boardSelected.add(task.id);}
+      renderBoard();
+    }catch(e){if(id===currentProjectId()){boardError=e.message||"Não foi possível atualizar as threads.";renderBoard();}}
+    finally{boardInFlight=false;}
+  }
+  async function addBoardTask() {
+    const id=currentProjectId();if(!id||!boardData?.coordinatorId){await openCoordinator(id);return;}
+    const title=window.prompt("Título da tarefa");
+    if(!title?.trim())return;
+    const prompt=window.prompt("Instruções da tarefa (para revisar antes de disparar)");
+    if(!prompt?.trim())return;
+    await request("/api/projects/"+encodeURIComponent(id)+"/proposals",{method:"POST",body:JSON.stringify({tasks:[{title:title.trim(),prompt:prompt.trim()}]})});
+    await refreshBoard(true);
+  }
+  async function dispatchBoard() {
+    const id=currentProjectId(),data=boardData;
+    const tasks=(data?.threads||[]).filter(t=>t.queued&&boardSelected.has(t.id));
+    if(!id||data?.projectId!==id||!tasks.length)return;
+    const model=data.model;
+    if(!confirmAction("Disparar "+tasks.length+" tarefa(s) de "+(find(id)?.name||"projeto")+" com "+model.provider+" / "+model.model+" ("+model.effort+")? Usa a API já configurada; as tarefas começam em paralelo.\n\n"+tasks.map(t=>t.title).join("\n")))return;
+    const launch=$("projectBoardLaunch");launch.disabled=true;
+    try {
+      const r=await request("/api/projects/"+encodeURIComponent(id)+"/dispatch",{method:"POST",body:JSON.stringify({ids:tasks.map(t=>t.id),model,resumeOnRestart:$("projectBoardResume").checked})});
+      if(r?.projectId!==id||!Array.isArray(r.accepted)||r.accepted.length!==tasks.length)throw Error("O servidor não confirmou o lote.");
+      boardError="Lote encaminhado. Aguarde o status real de cada tarefa.";
+      await refreshBoard(true);
+    }catch(e){boardError=e.message;renderBoard();}
+    finally{launch.disabled=false;}
+  }
+  function renderBoard() {
+    const panel=$("projectBoard"); if(!panel)return;
+    const id=currentProjectId(),p=find(id);
+    if(boardProject!==id) {
+      boardProject=id;boardData=null;boardTab="threads";boardClosed=false;boardNext=0;boardError="";boardSignature="";
+      boardSeen.clear();boardSelected.clear();$("projectBoardSearch").value="";$("projectBoardResume").checked=false;
+    }
+    const showPanel=Boolean(id&&p&&!pageOpen&&!boardClosed);
+    panel.hidden=!showPanel;main?.classList.toggle("projectBoardOpen",showPanel);
+    $("projectBoardToggle").hidden=!id||pageOpen;
+    $("projectBoardToggle").textContent=showPanel?"Ocultar threads":"Threads do projeto";
+    if(!showPanel)return;
+    $("projectBoardName").textContent=p.name;
+    const term=$("projectBoardSearch").value.trim().toLowerCase();
+    const tasks=boardData?.threads||[];
+    const sig=JSON.stringify([boardTab,term,boardData,boardError,[...boardSelected],currentSession(),p.updatedAt]);
+    if(sig===boardSignature)return;
+    boardSignature=sig;
+    $("projectBoardThreadsTab").classList.toggle("selected",boardTab==="threads");
+    $("projectBoardContextTab").classList.toggle("selected",boardTab==="context");
+    $("projectBoardSearch").hidden=boardTab!=="threads";
+    const content=$("projectBoardContent");content.replaceChildren();
+    const action=$("projectBoardActions");action.hidden=boardTab!=="threads";
+    $("projectBoardError").textContent=boardError;
+    if(boardTab==="context"){
+      const field=(label,value)=>{const card=make("div","boardContextCard");card.append(make("small","",label),make("p","",value||"Não informado"));content.append(card);};
+      field("PASTA PRÓPRIA",p.workspace||"Ainda não conectada");field("REPOSITÓRIO",p.repo);field("INSTRUÇÕES",p.instructions);field("CONTEXTO",p.context);
+      field("COMPARTILHAMENTO",p.shareThreadContext?"Trechos recentes de outras threads deste projeto, com os limites e filtros configurados.":"Somente histórico da própria conversa.");
+      content.append(button("Editar contexto e pasta","ghost",()=>showEditor(p)));
+      return;
+    }
+    const coord=tasks.find(t=>t.role==="coordinator");
+    const pin=button(coord?"◈ Coordenador":"◈ Criar coordenador","boardCoordinator",()=>safeCall(()=>openCoordinator(id)));
+    pin.title="Chat principal que organiza as tarefas";
+    if(coord?.id===currentSession())pin.classList.add("selected");content.append(pin);
+    if(!boardData){content.append(make("p","boardEmpty","Carregando o quadro do projeto…"));return;}
+    const statusGroups=[["waiting","Aguardando você"],["running","Em andamento"],["idle","Sem atividade"],["completed","Concluídas"]];
+    for(const [key,label] of statusGroups){
+      const matches=tasks.filter(t=>t.role!=="coordinator"&&t.status===key&&(!term||String(t.title||"").toLowerCase().includes(term)));
+      const section=make("section","boardGroup"),head=make("div","boardGroupHead");head.append(make("strong","",label),make("span","",matches.length));section.append(head);
+      for(const t of matches){
+        const row=make("div","boardThread"+(t.id===currentSession()?" selected":""));
+        const link=button("","boardThreadLink",()=>safeCall(()=>openThread(t.id)));
+        const dot=make("span","boardStatus "+key);const label=make("span","boardThreadCopy");
+        const time=shortDate(t.updatedAt);const detail=t.queued?"Proposta · revisar e disparar":t.preparing?"Encaminhando":t.billingBlocked?"Limite do provedor":t.active&&key==="waiting"?"Autorização/pergunta pendente":t.active?"Execução ativa":t.interrupted?"Interrompida":t.runStatus==="failed"?"Execução com erro":time||"Sem execução";
+        label.append(make("strong","",t.title||"Conversa"),make("small","",detail+(time?" · "+time:"")));link.append(dot,label);row.append(link);
+        if(t.queued){
+          const check=make("input","boardSelect");check.type="checkbox";check.checked=boardSelected.has(t.id);check.setAttribute("aria-label","Selecionar "+t.title);
+          check.onchange=()=>{if(check.checked)boardSelected.add(t.id);else boardSelected.delete(t.id);renderBoard();};row.append(check);
+          const details=make("details","boardPrompt");details.append(make("summary","","Ver instruções"),make("p","",t.pendingPrompt||""));row.append(details);
+        }
+        if(t.launchError)row.append(make("small","boardLaunchError",t.launchError));
+        section.append(row);
+      }
+      if(!matches.length)section.append(make("small","boardEmpty","Nenhuma"));
+      content.append(section);
+    }
+    const cards=make("section","boardGroup");cards.append(make("div","boardGroupHead","Artefatos e links"));
+    for(const pr of boardData.pullRequests||[])if(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(pr.url)){
+      const a=make("a","boardArtifact","PR #"+pr.number+" · citado na conversa");a.href=pr.url;a.target="_blank";a.rel="noopener noreferrer";cards.append(a);
+    }
+    for(const item of boardData.artifacts||[])if(/^\/api\/attachments\/[A-Za-z0-9._%-]+$/.test(item.url)){
+      const a=make("a","boardArtifact",item.name);a.href=item.url;a.target="_blank";a.rel="noopener noreferrer";cards.append(a);
+    }
+    if(!cards.querySelector("a"))cards.append(make("small","boardEmpty","Nenhum artefato neste projeto."));
+    content.append(cards);
+    const n=tasks.filter(t=>t.queued&&boardSelected.has(t.id)).length;
+    $("projectBoardLaunch").textContent="Disparar lote ("+n+")";
+    $("projectBoardLaunch").disabled=!n||n>6||!p.workspaceConnected||Boolean(p.archived);
+    $("projectBoardModel").textContent=boardData.model?boardData.model.provider+" · "+boardData.model.model+" · "+boardData.model.effort:"Modelo não confirmado";
+    $("projectBoardLimit").textContent=(boardData.limit?.blocked||0)+" com aviso de limite · reset do provedor não informado";
+  }
+  function render() { renderSidebar(); renderContext(); renderPage(); renderBoard(); refreshBoard().catch(()=>{}); }
+  if($("projectBoard")){
+    $("projectBoardToggle").onclick=()=>{boardClosed=!boardClosed;boardNext=0;render();};
+    $("projectBoardClose").onclick=()=>{boardClosed=true;render();};
+    $("projectBoardThreadsTab").onclick=()=>{boardTab="threads";renderBoard();};
+    $("projectBoardContextTab").onclick=()=>{boardTab="context";renderBoard();};
+    $("projectBoardSearch").oninput=renderBoard;
+    $("projectBoardAdd").onclick=()=>safeCall(addBoardTask);
+    $("projectBoardLaunch").onclick=()=>dispatchBoard().catch(e=>{boardError=e.message;renderBoard();});
+  }
   $("projectsBack").onclick=showChat;
   $("projectEditorClose").onclick=closeEditor; $("projectEditorCancel").onclick=closeEditor; $("projectEditorForm").onsubmit=submitEditor;
   $("projectMoveClose").onclick=closeMove; $("projectMoveCancel").onclick=closeMove; $("projectMoveForm").onsubmit=submitMove;

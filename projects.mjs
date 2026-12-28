@@ -154,8 +154,10 @@ export function providerProjectKey(project,session,workspace) {
 // may only read messages written during the current membership. A legacy chat
 // without project assignment retains its ordinary continuation behavior.
 export function projectVisibleHistory(session,messages) {
-  if(!session.projectAssignedAt)return messages;
-  return messages.filter(m=>typeof m?.at==="string"&&m.at>=session.projectAssignedAt);
+  // Relay notices are display-only peer data, never reconstructed as system instructions.
+  const visible=messages.filter(m=>m?.kind!=="relay-notice");
+  if(!session.projectAssignedAt)return visible;
+  return visible.filter(m=>typeof m?.at==="string"&&m.at>=session.projectAssignedAt);
 }
 export function rebuildOpenAIProjectPrompt(prompt,history) {
   let budget=16000;

@@ -38,7 +38,8 @@
             <div class="titleRow">
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
-              <button id="newWindow" class="newWindowButton" title="Abrir outra janela">↗ Nova janela</button>
+              <button id="projectBoardToggle" class="ghost" type="button" hidden>Threads do projeto</button>
+            <button id="newWindow" class="newWindowButton" title="Abrir outra janela">↗ Nova janela</button>
             </div>
             <div class="threadProjectLine"><button id="threadProjectBadge" type="button" class="threadProjectBadge">Sem projeto</button><button id="threadProjectMove" type="button" title="Mover esta conversa" aria-label="Mover esta conversa" hidden>↗</button></div>
             <span id="workspaceLabel"
@@ -66,6 +67,14 @@
           </div>
         </aside>
 
+        <aside id="projectBoard" class="projectBoard" aria-label="Painel do projeto" hidden>
+          <div class="boardHeader"><div><small>PROJETO · COORDENAÇÃO</small><strong id="projectBoardName"></strong></div><button id="projectBoardClose" class="ghost" aria-label="Fechar painel" type="button">×</button></div>
+          <div class="boardTabs"><button id="projectBoardThreadsTab" type="button" class="selected">Threads</button><button id="projectBoardContextTab" type="button">Contexto</button><button id="projectBoardAdd" type="button" title="Propor tarefa">+</button></div>
+          <input id="projectBoardSearch" class="search" placeholder="Buscar threads" aria-label="Buscar threads" />
+          <div id="projectBoardError" class="boardNotice" role="status"></div>
+          <div id="projectBoardContent" class="boardContent"></div>
+          <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><small id="projectBoardLimit"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
+        </aside>
         <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
           <div class="projectsScreen">
             <div class="projectsToolbar">
@@ -264,7 +273,9 @@
           <div class="connectorHeading"><div class="connectorMark" aria-hidden="true">↔</div><div><h3 id="relayTitle">Agent Relay</h3><span class="hint">Mensagens entre agentes</span></div><span id="relayStatus" class="connectorBadge" data-status="unknown" role="status" aria-live="polite">Verificando</span></div>
           <p>Coloque o Noctan no mesmo workspace dos seus outros agentes. Conecte sua conta pelo OAuth oficial do Agent Relay e confira o workspace e o nome do agente antes de aprovar no navegador.</p>
           <p id="relayDetails" class="hint" aria-live="polite">Aguarde a consulta ao serviço local.</p>
-          <p class="connectorNote">Você pode trocar mensagens manualmente pelo chat quando conectado. Recebimento e despertar automáticos ainda não estão disponíveis nesta integração.</p>
+          <p id="relayIdentity" class="connectorNote" hidden></p>
+          <p class="connectorNote">A recepção automática permanece desligada até validar uma mensagem real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
+          <button id="relayDiagnostic" class="ghost" type="button" hidden>Diagnosticar caixa de entrada (sem ACK)</button><pre id="relayDiagnosticOutput" class="connectorNote" style="white-space:pre-wrap;max-height:220px;overflow:auto" hidden></pre>
           <a id="relayAuthorization" class="connectorAuthorization" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Continuar autorização no navegador ↗</a>
           <div class="actions connectorActions"><button id="relayRefresh" class="ghost" type="button">Atualizar status</button><button id="relayDisconnect" class="ghost" type="button" hidden>Desconectar</button><button id="relayConnect" class="primary" type="button" disabled>Conectar</button></div>
         </article>

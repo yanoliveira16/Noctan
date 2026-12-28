@@ -27,6 +27,7 @@ function fixture({list=projects, ss=initialSessions, confirm=true, customRequest
     setAttribute(k,v){this.attributes[k]=String(v);}
     removeAttribute(k){delete this.attributes[k];}
     focus(){doc.activeElement=this;}
+    querySelector(tag){for(const c of this.children){if(c.tag===tag)return c;const match=c.querySelector?.(tag);if(match)return match;}return null;}
   }
   const elements=new Map(),listeners=new Map(),main=new El("main");
   const doc={createElement:tag=>new El(tag),querySelector:()=>main,getElementById:id=>{if(!elements.has(id)){const el=new El("div",id);if(["projectMoveModal","projectEditor","projectsPage"].includes(id))el.hidden=true;elements.set(id,el);}return elements.get(id);},addEventListener:(k,v)=>listeners.set(k,v)};
@@ -142,6 +143,30 @@ test("rascunhos vinculados e payload nunca reatribuem sessões existentes",()=>{
   assert.deepEqual(projectRunFields(null,"pg"),{projectId:"pg"});
   assert.deepEqual(projectRunFields(null,null),{projectId:null});
 });
+test("painel do coordenador usa estado real do projeto e só dispara lote após confirmação",async()=>{
+ const model={provider:"openai",model:"gpt-test",effort:"low"};
+ const board={projectId:"pg",coordinatorId:"coord",threads:[{id:"coord",title:"Coordenador",role:"coordinator",status:"idle"},{id:"w1",role:"worker",title:"Rede",status:"waiting",queued:true,pendingPrompt:"Testar rede"},{id:"w2",role:"worker",title:"UI",status:"running",active:true}],pullRequests:[{number:"42",url:"https://github.com/yan/primal-gods/pull/42"}],artifacts:[{name:"proof.png",url:"/api/attachments/proof.png"}],model,limit:{blocked:0,resetAt:null}};
+ const f=fixture({ss:[...initialSessions,{id:"coord",projectId:"pg",title:"Coordenador",projectRole:"coordinator"}],customRequest:(url,method,body)=>{
+   if(url.endsWith("/board"))return board;
+   if(url.endsWith("/dispatch"))return {accepted:body.ids,projectId:"pg",model};
+   if(url.endsWith("/coordinator"))return {projectId:"pg",sessionId:"coord"};
+ }});
+ await f.view.refresh();f.select("coord","pg");await new Promise(r=>setImmediate(r));
+ assert.equal(f.$("projectBoard").hidden,false);
+ assert.match(f.$("projectBoardContent").textContent,/Aguardando você.*Rede.*Testar rede/);
+ assert.match(f.$("projectBoardContent").textContent,/Em andamento.*UI/);
+ assert.match(f.$("projectBoardContent").textContent,/PR #42.*proof.png/);
+ assert.equal(f.calls.filter(c=>c.url.endsWith("/dispatch")).length,0);
+ f.$("projectBoardResume").checked=true;
+ await f.$("projectBoardLaunch").onclick();
+ assert.deepEqual(f.calls.find(c=>c.url.endsWith("/dispatch")).body,{ids:["w1"],model,resumeOnRestart:true});
+ assert.match(f.confirmations.at(-1),/Disparar 1 tarefa.*openai.*gpt-test/);
+ f.$("projectBoardContextTab").onclick();
+ assert.match(f.$("projectBoardContent").textContent,/PASTA PRÓPRIA/);
+ f.select(null,null);
+ assert.equal(f.$("projectBoard").hidden,true);
+});
+
 const realApp = (await readFile(new URL("../public/app.js",import.meta.url),"utf8")).replace(/\r\n/g,"\n");
 function sourceSection(source, start, end){const a=source.indexOf(start),b=source.indexOf(end,a+1);assert.ok(a>=0&&b>a);return source.slice(a,b);}
 test("funções reais saveDraft/restoreDraft isolam texto e anexo por projeto e sessão",()=>{
@@ -211,7 +236,7 @@ test("loadSession real disables sending after failed load; retry adopts authorit
   let reject=true;
   const request=async path=>{requests.push(path);if(reject)throw Error("offline");return {id:"S",projectId:"confirmed",messages:[],title:"Loaded",liveActive:false};};
   const stubs={state,$,projectIdFromSession,request,saveDraft(){},detachRun(){},endProgress(){},renderAttachments(){},setSessionAgents(){},show(){},updateSessions(){},setSlashCommands(){},updateProviderUI(){},setPromptHistory(){},restoreDraft:id=>restored.push(id),historyMessage(){},rememberHistory(){},updateCost(){},followRemoteSession(){throw Error("not live");}};
-  const load=new Function(...Object.keys(stubs),"let viewEpoch=0,draftKey='old';\n"+loadSource+"\nreturn loadSession;")(...Object.values(stubs));
+  const load=new Function(...Object.keys(stubs),"let viewEpoch=0,draftKey='old',remoteCardId=null;\n"+loadSource+"\nreturn loadSession;")(...Object.values(stubs));
   await assert.rejects(load("S"),/offline/);
   assert.equal(state.current,"S");assert.equal(state.loadingSession,true);assert.equal($("send").disabled,true);assert.equal($("prompt").disabled,true);
   const send=new Function("state",sendSource+"\nreturn send;")(state);
