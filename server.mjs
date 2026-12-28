@@ -15,7 +15,7 @@ import { answeredQuestionsMarkdown } from "./question-record.mjs";
 import { importGeneratedImages } from "./generated-images.mjs";
 import { resolvePluginPaths } from "./plugin-paths.mjs";
 import { createModelCatalog } from "./openai-model-catalog.mjs";
-import { ProjectError, createProjectStore, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, providerProjectKey, sharedProjectExcerpts, projectSystemInstructions, projectPrompt } from "./projects.mjs";
+import { ProjectError, createProjectStore, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, requireHandoffWorkspace, providerProjectKey, projectVisibleHistory, rebuildOpenAIProjectPrompt, sharedProjectExcerpts, projectSystemInstructions, projectPrompt } from "./projects.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
 const BASE = dirname(fileURLToPath(import.meta.url));
@@ -851,7 +851,10 @@ async function runAgent(req, res) {
   if (malformedImageSession) delete s.claudeSessionId;
   const historyBeforeCurrent = (replayingEdit ? s.messages.slice(0, editReplayIndex) : [...(s.messages || [])])
     .filter((m) => !(typeof m?.text === "string" && (m.text.includes("an image in the conversation could not be processed") || isMissingClaudeSessionError(m.text))));
-  const historyForRebuild = !s.claudeSessionId ? historyBeforeCurrent : [];
+  const currentMembershipHistory = projectVisibleHistory(s,historyBeforeCurrent);
+  const historyForRebuild = !s.claudeSessionId ? currentMembershipHistory : [];
+  const openAIUserPrompt = originalPrompt || "Analise as imagens anexadas.";
+  const openAIProjectPrompt = runProjectKey && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
   const targetAgent = agentTargetId ? s.agents?.[agentTargetId] : null;
   if (agentTargetId && !targetAgent)
     return json(res, 404, { error: "Agent não encontrado nesta conversa." });
@@ -940,7 +943,7 @@ async function runAgent(req, res) {
         apiKey: process.env.OPENAI_API_KEY,
         model: config.openaiModel,
         effort: config.effort,
-        prompt: projectPrompt(originalPrompt || "Analise as imagens anexadas.",excerpts),
+        prompt: projectPrompt(openAIProjectPrompt,excerpts),
         attachments,
         previousResponseId: s.openaiResponseId,
         instructions:
@@ -1269,7 +1272,7 @@ async function runAgent(req, res) {
       delete opts.resume;
       sessions[id] = s;
       await saveJson(SESSIONS, sessions);
-      const rebuilt = historyBeforeCurrent
+      const rebuilt = currentMembershipHistory
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
         .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
@@ -1852,8 +1855,7 @@ const server = http.createServer(async (req, res) => {
       const source = normalizeExternalText(body.source) || "mcp";
       const targetProjectId = projectId(body.projectId);
       const project = await selectedProject(projects,targetProjectId);
-      if (project && !(await stat(projectWorkspace(project,config.workspace)).then(st=>st.isDirectory(),()=>false)))
-        throw new ProjectError(409,"Configure uma pasta existente antes de enviar uma tarefa a este projeto.");
+      await requireHandoffWorkspace(project);
       const fingerprint = handoffFingerprint({ prompt, title, source, requestId: body.requestId, projectId: targetProjectId });
       const now = new Date().toISOString();
       const recent = recentHandoffs.get(fingerprint);
