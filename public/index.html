@@ -36,6 +36,7 @@
         <header>
           <div>
             <div class="titleRow">
+              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Mostrar navegação" aria-label="Mostrar navegação" aria-expanded="false" hidden>☰</button>
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
               <button id="projectBoardToggle" class="ghost" type="button" hidden>Threads do projeto</button>
@@ -52,6 +53,7 @@
               ◔ Uso · <span id="cost">US$ 0,0000</span>
             </button>
             <button id="discoverBtn" class="ghost">↻ Recursos</button>
+            <button id="projectFocusSettings" class="ghost projectFocusButton" type="button" title="Personalização" aria-label="Personalização" hidden>⚙</button>
           </div>
         </header>
         <aside id="agentsPanel" class="agentsPanel" hidden>
@@ -68,12 +70,23 @@
         </aside>
 
         <aside id="projectBoard" class="projectBoard" aria-label="Painel do projeto" hidden>
-          <div class="boardHeader"><div><small>PROJETO · COORDENA&Ccedil;&Atilde;O</small><strong id="projectBoardName"></strong></div><button id="projectBoardClose" class="ghost" aria-label="Fechar painel" type="button">×</button></div>
-          <div class="boardTabs"><button id="projectBoardThreadsTab" type="button" class="selected">Threads</button><button id="projectBoardContextTab" type="button">Contexto</button><button id="projectBoardAdd" type="button" title="Propor tarefa">+</button></div>
-          <input id="projectBoardSearch" class="search" placeholder="Buscar threads" aria-label="Buscar threads" />
+          <div class="boardHeader">
+            <div class="boardTabs" role="group" aria-label="Seções do projeto">
+              <button id="projectBoardThreadsTab" type="button" class="selected" aria-pressed="true">Threads <span id="projectBoardThreadCount" class="boardCount">0</span></button>
+              <button id="projectBoardContextTab" type="button" aria-pressed="false">Contexto</button>
+            </div>
+            <div class="boardHeaderActions">
+              <button id="projectBoardAdd" type="button" title="Propor tarefa" aria-label="Propor tarefa">+</button>
+              <button id="projectBoardExpand" type="button" title="Ampliar painel" aria-label="Ampliar painel" aria-pressed="false">↗</button>
+              <button id="projectBoardClose" type="button" title="Recolher painel" aria-label="Recolher painel">›</button>
+            </div>
+          </div>
+          <div class="boardIdentity"><span class="boardProjectMark" aria-hidden="true">◈</span><strong id="projectBoardName"></strong></div>
+          <div id="projectBoardSearchRow" class="boardSearchRow"><span aria-hidden="true">⌕</span><input id="projectBoardSearch" class="search" placeholder="Buscar threads..." aria-label="Buscar threads" /></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
+          <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
           <div id="projectBoardContent" class="boardContent"></div>
-          <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><small id="projectBoardLimit"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
+          <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
         </aside>
         <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
           <div class="projectsScreen">
