@@ -12,7 +12,7 @@ export const authenticateMobileBearer=(auth,token)=>typeof token==="string"&&tok
 // Pairing is local provisioning, unlike the Bearer-authenticated Android API.
 // A loopback proxy alone is not proof of local origin; reject forwarded
 // requests and alternate hosts/origins. A transparent proxy that rewrites all
-// of these cannot be distinguished from a local CLI; never expose /pairing
+// of these and forges the trusted Origin cannot be distinguished; never expose /pairing
 // through such a proxy or tunnel.
 export function localPairingRequest(req,mobilePort=4178,desktopPort=4177) {
   const h=req.headers||{},raw=req.url;
@@ -20,13 +20,10 @@ export function localPairingRequest(req,mobilePort=4178,desktopPort=4177) {
   if(!["127.0.0.1","localhost","[::1]"].some(name=>h.host===name+":"+mobilePort))return false;
   if(["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto","x-forwarded-port","x-real-ip","cf-connecting-ip"].some(k=>Object.hasOwn(h,k)))return false;
   const origins=["127.0.0.1","localhost","[::1]"].map(name=>"http://"+name+":"+desktopPort);
-  if(Object.hasOwn(h,"origin")){
-    if(!origins.includes(h.origin))return false;
-  }else{
-    // No-Origin local internal callers (curl, scripts) continue working.
-    // Browser cross-site navigation without Origin must not get the secret.
-    if(h.referer||h["sec-fetch-site"]==="cross-site"||req.method==="OPTIONS")return false;
-  }
+  // No documented in-repository HTTP caller requires a missing Origin;
+  // explicit local provisioning tools can send the exact desktop Origin.
+  // Browser cross-site navigation without Origin never gets the secret.
+  if(!origins.includes(h.origin))return false;
   if(req.method==="OPTIONS"&&(h["access-control-request-method"]!=="GET"||h["access-control-request-headers"]))return false;
   return true;
 }

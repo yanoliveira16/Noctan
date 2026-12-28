@@ -23,17 +23,18 @@ test("untrusted web Origin cannot obtain the synthetic local pairing token",asyn
 });
 test("loopback socket alone is insufficient: tunneled host, forwarding indicators, aliases and cross-site navigation denied",async()=>{
  const cases=[
-  request({host:"tunnel.invalid"}),request({"x-forwarded-for":"203.0.113.1"}),request({"x-forwarded-host":"tunnel.invalid"}),
-  request({"forwarded":"for=203.0.113.1"}),request({"cf-connecting-ip":"203.0.113.1"}),request({"sec-fetch-site":"cross-site"}),
-  request({referer:"https://outside.invalid/"}),request({origin:"null"}),request({origin:"http://127.0.0.1:4999"}),
-  request({},"GET","/pairing?alias=1"),request({},"GET","/x/../pairing"),request({},"GET","http://127.0.0.1:4178/pairing"),
-  request({},"GET","/pairing","192.0.2.1"),request({},"POST"),
+  request({origin:"http://127.0.0.1:4177",host:"tunnel.invalid"}),request({origin:"http://127.0.0.1:4177","x-forwarded-for":"203.0.113.1"}),request({origin:"http://127.0.0.1:4177","x-forwarded-host":"tunnel.invalid"}),
+  request({origin:"http://127.0.0.1:4177","forwarded":"for=203.0.113.1"}),request({origin:"http://127.0.0.1:4177","cf-connecting-ip":"203.0.113.1"}),request({"sec-fetch-site":"cross-site"}),
+  request({referer:"https://outside.invalid/"}),request({origin:"null"}),request(),request({origin:"http://127.0.0.1:4999"}),
+  request({origin:"http://127.0.0.1:4177"},"GET","/pairing?alias=1"),request({origin:"http://127.0.0.1:4177"},"GET","/x/../pairing"),request({origin:"http://127.0.0.1:4177"},"GET","http://127.0.0.1:4178/pairing"),
+  request({origin:"http://127.0.0.1:4177"},"GET","/pairing","192.0.2.1"),request({origin:"http://127.0.0.1:4177"},"POST"),
   request({origin:"https://outside.invalid","access-control-request-method":"GET"},"OPTIONS")
  ];
  for(const req of cases){const r=await run(req);assert.equal(r.status,403,JSON.stringify({url:req.url,method:req.method,headers:req.headers}));assert(!r.body.includes(fixture));assert.equal(r.headers["access-control-allow-origin"],undefined);}
 });
-test("no-Origin internal CLI and exact local desktop origin continue pairing; no wildcard or cache",async()=>{
- const cli=await run(request());assert.equal(cli.status,200);assert.deepEqual(JSON.parse(cli.body),{port:4178,token:fixture});assert.equal(cli.headers["access-control-allow-origin"],undefined);assert.equal(cli.headers["cache-control"],"no-store");
+test("exact local desktop Origin (also explicit local CLI) continues pairing; missing Origin denied",async()=>{
+ const cli=await run(request({origin:"http://127.0.0.1:4177"}));assert.equal(cli.status,200);assert.deepEqual(JSON.parse(cli.body),{port:4178,token:fixture});assert.equal(cli.headers["access-control-allow-origin"],"http://127.0.0.1:4177");assert.equal(cli.headers["cache-control"],"no-store");
+ const noOrigin=await run(request());assert.equal(noOrigin.status,403);assert(!noOrigin.body.includes(fixture));assert.equal(noOrigin.headers["access-control-allow-origin"],undefined);
  for(const origin of ["http://127.0.0.1:4177","http://localhost:4177","http://[::1]:4177"]){
   const r=await run(request({origin,host:"localhost:4178"},"GET","/pairing","::ffff:127.0.0.1"));assert.equal(r.status,200);assert.equal(JSON.parse(r.body).token,fixture);
   assert.equal(r.headers["access-control-allow-origin"],origin);assert.equal(r.headers.vary,"Origin");
