@@ -41,8 +41,29 @@ test("embedded PC Controller replaces stale external definitions", () => {
   assert.equal(merged["pc-controller"].command, process.execPath);
 });
 
-test("both OpenAI and Claude receive the embedded PC Controller", () => {
+test("both OpenAI and Claude receive embedded PC Controller with or without Relay", async () => {
   const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
-  assert.match(server, /mcpServers:\s*\{\s*"pc-controller": embeddedPcControllerDefinition\(\)\s*\}/);
+  // Evaluate the actual definitions handed to each provider, not a hardcoded
+  // reproduction. An optional connector must not displace the local controller.
+  const openai = server.match(/await runOpenAI\(\{[\s\S]*?mcpServers:\s*(\{[^{}]*\})/);
+  assert.ok(openai, "OpenAI passes MCP definitions");
   assert.match(server, /opts\.mcpServers = await runtimeMcpServers\(\)/);
+  const claude = server.match(/async function runtimeMcpServers\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(claude, "Claude builds the MCP definitions");
+  const configured = {github:{url:"https://example.test/mcp"}, "pc-controller":{command:"stale-controller"}};
+  const relay = {agent_relay:{type:"http",url:"http://127.0.0.1:4177/api/connectors/agent-relay/mcp"}};
+  for (const relayDefinitions of [{},relay]) {
+    const relayDefinition = () => relayDefinitions;
+    const openaiServers = new Function("embeddedPcControllerDefinition", "relayDefinition", `return (${openai[1]});`)(embeddedPcControllerDefinition, relayDefinition);
+    const getClaude = new Function("withEmbeddedPcController", "mergeMcpConfigs", "config", "relayDefinition", `return async function(){${claude[1]}};`)(
+      withEmbeddedPcController, async () => configured, {mcpConfigPaths:[]}, relayDefinition);
+    const claudeServers = await getClaude();
+    for (const definitions of [openaiServers,claudeServers]) {
+      assert.equal(definitions["pc-controller"].command,process.execPath);
+      assert.deepEqual(definitions["pc-controller"].args,[embeddedPcControllerEntry()]);
+      assert.equal(definitions["pc-controller"].env.NOCTAN_EMBEDDED_PC_CONTROLLER,"1");
+      assert.deepEqual(definitions.agent_relay,relayDefinitions.agent_relay);
+    }
+    assert.deepEqual(claudeServers.github,configured.github);
+  }
 });
