@@ -11,17 +11,18 @@ function fixture(responses = []) {
       if (!elements.has(id)) {
         const el = { id, hidden: id === 'connectorsModal', dataset: {}, setAttribute(key, val) { this[key] = val; },
           removeAttribute(key) { delete this[key]; }, focus() { doc.activeElement = this; },
-          addEventListener() {} };
+          addEventListener() {}, value:'',options:[],replaceChildren(){this.options=[];this.value='';},append(child){this.options.push(child);if(!this.value)this.value=child.value;} };
         elements.set(id, el);
       }
       return elements.get(id);
     },
+    createElement(){return {value:'',textContent:''};},
     addEventListener(name, fn) { listeners.set(name, fn); },
   };
-  const calls = [], opened = [], ticks = [];
+  const calls = [], opened = [], ticks = [], payloads=[];
   const view = createConnectorsView({ doc,
     requestFetch: async (url, opts) => {
-      calls.push([url,opts.method]);
+      calls.push([url,opts.method]);if(opts.body)payloads.push(JSON.parse(opts.body));
       const next = responses.shift();
       if (next instanceof Error) throw next;
       return next?.ok === false ? next : {ok: true, json: async () => await next};
@@ -29,7 +30,7 @@ function fixture(responses = []) {
     openExternal: url => opened.push(url),
     schedule: fn => { ticks.push(fn); return ticks.length; }, unschedule: id => { ticks[id - 1] = null; },
   });
-  return { view, calls, opened, ticks, $: doc.getElementById.bind(doc), doc, listeners };
+  return { view, calls, opened, ticks, payloads, $: doc.getElementById.bind(doc), doc, listeners };
 }
 const flushed = () => new Promise(resolve => setImmediate(resolve));
 const BASE = '/api/connectors/agent-relay';
@@ -154,14 +155,15 @@ test('Relay individual approval only permits or denies this call, general approv
 
 test('verified hosted agent name/address appear; diagnosis is explicit POST, sanitized, and never enables reception', async ()=>{
  const f=fixture([{status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',inboxAvailable:true,pollingActive:false},
+ {state:'not-configured',proofReady:false,projects:[],routes:[]},
  {status:'observed-shape-only',acknowledged:false,input:{type:'object',fields:[{key:'properties',shape:{type:'object',value:'secret'}},{key:'private_name',shape:{type:'string'}}]},output:{type:'array',samples:[{type:'string',value:'secret-token'}]}}]);
  f.view.show();await flushed();
  assert.match(f.$('relayIdentity').textContent,/noctan-demo@cloud-1/);
  assert.match(f.$('relayIdentity').textContent,/desligada/);
  assert.equal(f.$('relayDiagnostic').hidden,false);
- assert.equal(f.calls.length,1);
+ assert.deepEqual(f.calls,[[BASE+'/status','GET'],[BASE+'/inbox-settings','GET']]);
  await f.view.diagnose();
- assert.deepEqual(f.calls[1],[BASE+'/inbox-diagnostic','POST']);
+ assert.deepEqual(f.calls[2],[BASE+'/inbox-diagnostic','POST']);
  assert.match(f.$('relayDiagnosticOutput').textContent,/properties/);
  assert.doesNotMatch(f.$('relayDiagnosticOutput').textContent,/secret|private_name/);
 });
@@ -170,4 +172,62 @@ test('unverified OAuth connection never renders claimed identity or enables diag
  f.view.show();await flushed();
  assert.doesNotMatch(f.$('relayIdentity').textContent,/fake-peer/);assert.equal(f.$('relayDiagnostic').hidden,true);
  await f.view.diagnose();assert.equal(f.calls.length,1);
+});
+
+test('reception setup requires explicit consent and exact nonce; disable sends no model request',async()=>{
+ const f=fixture([{status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',inboxAvailable:true,pollingActive:false},
+  {state:'not-configured',proofReady:false,projects:[{id:'p',name:'Primal'}],routes:[]},
+  {state:'configured',proofReady:true,projects:[{id:'p',name:'Primal'}],routes:[{senderId:'peer-id',senderName:'peer',projectId:'p'}]},
+  {state:'not-configured',proofReady:false,projects:[{id:'p',name:'Primal'}],routes:[]}]);
+ f.view.show();await flushed();assert.equal(f.$('relayInboxSettings').hidden,false);
+ assert.equal(f.$('relayInboxCalibration').hidden,false);assert.equal(f.$('relayInboxProject').value,'p');
+ await f.$('relayInboxConfigure').onclick();assert.equal(f.calls.length,2);
+ f.$('relayInboxSender').value='peer';f.$('relayInboxSenderId').value='peer-id';f.$('relayInboxConsent').checked=true;
+ f.$('relayInboxMessageId').value='test-msg';f.$('relayInboxDeliveryId').value='test-delivery';f.$('relayInboxMarker').value='nonce';
+ await f.$('relayInboxConfigure').onclick();assert.equal(f.calls.length,2);
+ f.$('relayInboxAck').checked=true;await f.$('relayInboxConfigure').onclick();
+ assert.deepEqual(f.calls[2],[BASE+'/inbox-configure','POST']);assert.equal(f.payloads[0].authorizeNonceAck,true);
+ assert.equal(f.payloads[0].projectId,'p');assert.equal(f.$('relayInboxMarker').value,'');assert.equal(f.$('relayInboxCalibration').hidden,true);
+ await f.$('relayInboxDisable').onclick();assert.deepEqual(f.calls[3],[BASE+'/inbox-disable','POST']);assert.equal(f.$('relayInboxCalibration').hidden,false);
+});
+
+test('disconnect warns when local reception settings could not be cleared',async()=>{
+ const f=fixture([{status:'connected'},{status:'disconnected',inboxWarning:'relay-inbox-settings-write-failed'}]);
+ f.view.show();await flushed();await f.view.update('disconnect');
+ assert.match(f.$('relayDetails').textContent,/não foi possível salvar a desativação/);
+});
+
+test('saved routes after restart are suggestions only; reconfirm one with explicit consent, no new nonce',async()=>{
+ const identity={status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',
+  agentId:'own',workspaceId:'workspace',inboxAvailable:true,pollingActive:false};
+ const projects=[{id:'p',name:'Primal'},{id:'q',name:'Other'}], a={senderId:'peer-a',senderName:'peer-a',projectId:'p'},b={senderId:'peer-b',senderName:'peer-b',projectId:'q'};
+ const f=fixture([identity,{state:'awaiting-reconfirm',proofReady:true,projects,routes:[a,b]},
+   {state:'configured',proofReady:true,projects,routes:[a]}]);
+ f.view.show();await flushed();
+ assert.match(f.$('relayInboxState').textContent,/Confirme novamente cada rota/);
+ assert.match(f.$('relayInboxState').textContent,/não é preciso repetir o nonce/);
+ assert.equal(f.$('relayInboxCalibration').hidden,true);
+ assert.equal(f.calls.length,2);
+ const suggestions=f.$('relayInboxRoutes').options;assert.equal(suggestions.length,2);
+ assert.match(suggestions[0].textContent,/Reconfirmar: peer-a/);
+ suggestions[0].onclick();assert.equal(f.calls.length,2);
+ assert.equal(f.$('relayInboxSenderId').value,'peer-a');assert.equal(f.$('relayInboxConsent').checked,false);
+ await f.$('relayInboxConfigure').onclick();assert.equal(f.calls.length,2);
+ f.$('relayInboxConsent').checked=true;await f.$('relayInboxConfigure').onclick();
+ assert.deepEqual(f.payloads[0],{projectId:'p',senderName:'peer-a',senderId:'peer-a',userOptIn:true});
+ assert.equal(f.$('relayInboxConsent').checked,false);
+ const remaining=f.$('relayInboxRoutes').options;assert.equal(remaining.length,2);
+ assert.match(remaining[0].textContent,/Rotas autorizadas nesta execução: peer-a/);
+ assert.match(remaining[1].textContent,/Reconfirmar: peer-b/);
+});
+test('revocation persistence error is explicit, neutral and does not expose raw response',async()=>{
+ const identity={status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',inboxAvailable:true,pollingActive:true};
+ const projects=[{id:'p',name:'Primal'}],routes=[{senderId:'peer-a',senderName:'peer-a',projectId:'p'}];
+ const f=fixture([identity,{state:'polling',proofReady:true,projects,routes},
+   {ok:false,json:async()=>({code:'relay-revocation-save-failed',error:'raw-secret'})}]);
+ f.view.show();await flushed();await f.$('relayInboxDisable').onclick();
+ assert.match(f.$('relayInboxState').textContent,/Recepção interrompida; não foi possível salvar a desativação/);
+ assert.match(f.$('relayInboxState').textContent,/nenhuma rota será retomada sem confirmação/);
+ assert.doesNotMatch(f.$('relayInboxState').textContent,/raw-secret/);
+ assert.equal(f.$('relayInboxRoutes').options.length,0);assert.equal(f.$('relayInboxCalibration').hidden,false);
 });

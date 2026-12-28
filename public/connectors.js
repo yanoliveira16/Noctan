@@ -8,6 +8,8 @@ const LABELS = {
 };
 // Only known structured codes are rendered. Never display server-supplied
 // message/error text: an OAuth failure may accidentally contain credentials.
+const INBOX_REVOKE_WARNING='Recepção interrompida; não foi possível salvar a desativação. Após reiniciar, nenhuma rota será retomada sem confirmação.';
+const INBOX_RECONFIRM='Confirme novamente cada rota para receber recados; não é preciso repetir o nonce.';
 const WARNINGS = {
   'revocation-warning': 'O Noctan removeu a conexão local, mas o Agent Relay não confirmou a revogação. Revogue a conexão antiga nas configurações da sua conta Agent Relay.',
   'local-delete-failed': 'Não foi possível remover a credencial local do Agent Relay. Tente desconectar novamente antes de iniciar outra conexão.',
@@ -40,19 +42,108 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
   const refreshButton = $('relayRefresh'), connectButton = $('relayConnect'), disconnectButton = $('relayDisconnect');
   const authorization = $('relayAuthorization'), badge = $('relayStatus'), details = $('relayDetails');
   const identityDetails=$('relayIdentity'), diagButton=$('relayDiagnostic'), diagOutput=$('relayDiagnosticOutput');
+  const inboxPanel=$('relayInboxSettings'), inboxState=$('relayInboxState'), inboxProject=$('relayInboxProject');
+  const inboxSender=$('relayInboxSender'),inboxSenderId=$('relayInboxSenderId'),inboxCalibration=$('relayInboxCalibration');
+  const inboxMessage=$('relayInboxMessageId'),inboxDelivery=$('relayInboxDeliveryId'),inboxMarker=$('relayInboxMarker');
+  const inboxAck=$('relayInboxAck'),inboxConsent=$('relayInboxConsent'),inboxRoutes=$('relayInboxRoutes');
+  const inboxConfigure=$('relayInboxConfigure'),inboxDisable=$('relayInboxDisable');
+  let inboxReady=false, inboxSuggestions=[], inboxSuggestionButtons=[];
   let identity=null;
   let timer = null, busy = false, version = 0, status = 'unknown', warning = null;
   function renderIdentity(data) {
     const valid=value=>typeof value==='string'&&value.length>0&&value.length<=512&&/^[A-Za-z0-9_.:@-]+$/.test(value);
-    identity=data?.identityState==='verified'&&valid(data.agentName)&&valid(data.agentAddress)?data:null;
+    const next=data?.identityState==='verified'&&valid(data.agentName)&&valid(data.agentAddress)?data:null;
+    if(!next||!identity||next.agentAddress!==identity.agentAddress||next.agentId!==identity.agentId||next.workspaceId!==identity.workspaceId){inboxSuggestions=[];inboxSuggestionButtons=[];}
+    identity=next;
     if(identityDetails) {
       identityDetails.hidden=status!=='connected';
       identityDetails.textContent=identity
-        ? 'Agente: '+identity.agentName+' · Endereço: '+identity.agentAddress+'. Recepção automática desligada.'
+        ? 'Agente: '+identity.agentName+' · Endereço: '+identity.agentAddress+'. '+(identity.pollingActive?'Recepção por polling ativa.':'Recepção automática desligada.')
         : 'OAuth conectado; o registro do agente ainda não foi verificado. Sem recepção automática.';
     }
     if(diagButton){diagButton.hidden=!(status==='connected'&&identity?.inboxAvailable===true);diagButton.disabled=busy;}
     if(diagOutput){diagOutput.hidden=true;diagOutput.textContent='';}
+    if(inboxPanel)inboxPanel.hidden=!(status==='connected'&&identity?.inboxAvailable===true);
+  }
+  function clearNonce(){
+    for(const field of [inboxMessage,inboxDelivery,inboxMarker])if(field)field.value='';
+    for(const field of [inboxAck,inboxConsent])if(field)field.checked=false;
+  }
+  function paintInbox(result){
+    if(!inboxPanel||!result)return;
+    inboxReady=result.proofReady===true;
+    inboxCalibration.hidden=inboxReady;
+    const words={'polling':'Recepção ativa (consulta a cada 60 segundos).','configured':'Autorizada; aguardando verificação.',
+      'paused-error':'Recepção pausada; confira a configuração.','not-configured':'Não configurado. Faça o teste e autorize a rota.',
+      'awaiting-reconfirm':INBOX_RECONFIRM,'revocation-save-failed':INBOX_REVOKE_WARNING};
+    inboxState.textContent=words[result.state]||words['not-configured'];
+    const selected=inboxProject.value;
+    inboxProject.replaceChildren();
+    for(const p of (Array.isArray(result.projects)?result.projects:[]).slice(0,100)){
+      if(typeof p.id!=='string'||typeof p.name!=='string')continue;
+      const option=doc.createElement('option');option.value=p.id;option.textContent=p.name;inboxProject.append(option);
+    }
+    if([...inboxProject.options].some(x=>x.value===selected))inboxProject.value=selected;
+    const routes=Array.isArray(result.routes)?result.routes.filter(r=>r&&typeof r==='object'):[];
+    const active=result.state==='awaiting-reconfirm'?[]:routes;
+    if(result.state==='awaiting-reconfirm')inboxSuggestions=routes.slice(0,100);
+    if(!inboxReady||result.state==='revocation-save-failed')inboxSuggestions=[];
+    const suggestions=inboxSuggestions.filter(r=>!active.some(a=>a.senderId===r.senderId));
+    inboxSuggestions=suggestions;
+    const routeLabel=r=>{
+      const p=[...inboxProject.options].find(o=>o.value===r.projectId);
+      return String(r.senderName||r.senderId||'Agente').slice(0,128)+' → '+(p?.textContent||'Projeto indisponível');
+    };
+    inboxRoutes.replaceChildren();inboxSuggestionButtons=[];
+    if(active.length&&result.state!=='awaiting-reconfirm'&&result.state!=='revocation-save-failed'){
+      const text=doc.createElement('p');text.textContent='Rotas autorizadas nesta execução: '+active.slice(0,100).map(routeLabel).join(' · ');inboxRoutes.append(text);
+    }
+    for(const r of suggestions.slice(0,100)){
+      const p=[...inboxProject.options].find(o=>o.value===r.projectId);
+      if(!p||typeof r.senderId!=='string'||!r.senderId||typeof r.senderName!=='string'||!r.senderName)continue;
+      const choose=doc.createElement('button');choose.type='button';choose.className='ghost';
+      choose.textContent='Reconfirmar: '+routeLabel(r);
+      choose.onclick=()=>{
+        if(busy||panel.hidden)return;
+        inboxProject.value=r.projectId;inboxSender.value=r.senderName;inboxSenderId.value=r.senderId;
+        clearNonce();inboxConfigure.disabled=false;inboxConsent.focus();
+      };
+      inboxRoutes.append(choose);inboxSuggestionButtons.push(choose);
+    }
+    inboxConfigure.disabled=!inboxProject.value;
+  }
+  async function loadInbox(v){
+    if(!inboxPanel||inboxPanel.hidden||!identity)return;
+    const result=await api('inbox-settings');
+    if(v===version&&!panel.hidden)paintInbox(result);
+  }
+  async function configureInbox(disable=false){
+    if(!inboxPanel||(!disable&&busy)||panel.hidden||!identity)return;
+    const payload=disable?{}:{projectId:inboxProject.value,senderName:inboxSender.value.trim(),
+      senderId:inboxSenderId.value.trim(),userOptIn:inboxConsent.checked===true,
+      ...(!inboxReady?{messageId:inboxMessage.value.trim(),deliveryId:inboxDelivery.value.trim(),
+        marker:inboxMarker.value,authorizeNonceAck:inboxAck.checked===true}:{})};
+    if(!disable&&(!payload.userOptIn||!payload.projectId||!payload.senderName||!payload.senderId||
+      (!inboxReady&&(!payload.messageId||!payload.deliveryId||!payload.marker||!payload.authorizeNonceAck)))){
+      inboxState.textContent=inboxReady?'Escolha o projeto, remetente e confirme explicitamente esta rota.':'Escolha o projeto, remetente e confirme as autorizações do teste e da rota.';return;
+    }
+    const v=++version;busy=true;inboxConfigure.disabled=true;inboxDisable.disabled=disable;
+    connectButton.disabled=disconnectButton.disabled=refreshButton.disabled=true;
+    try{
+      const result=await api(disable?'inbox-disable':'inbox-configure','POST',payload);
+      if(v!==version||panel.hidden)return;
+      clearNonce();paintInbox(result);
+    }catch(error){
+      if(v===version&&!panel.hidden){
+        if(disable&&error?.code==='relay-revocation-save-failed'){
+          clearNonce();inboxReady=false;inboxSuggestions=[];inboxSuggestionButtons=[];inboxCalibration.hidden=false;inboxRoutes.replaceChildren();
+          inboxState.textContent=INBOX_REVOKE_WARNING;
+        }else if(disable)inboxState.textContent='Não foi possível confirmar a desativação. Atualize o status e tente novamente.';
+        else inboxState.textContent='Recepção não configurada: confira a identidade, projeto, nonce e recibo. Se o ACK não foi confirmado, não repita o mesmo teste automaticamente.';
+      }
+    }finally{
+      if(v===version){busy=false;inboxConfigure.disabled=inboxDisable.disabled=false;connectButton.disabled=disconnectButton.disabled=refreshButton.disabled=false;}
+    }
   }
   const shapeKeys=new Set(("type properties required items additionalProperties enum agent agent_id agentId agent_name agentName address workspace workspace_id workspaceId recipient recipient_id recipientId recipient_agent_id sender sender_id senderId sender_agent_id from from_agent_id fromAgentId to to_agent_id delivery delivery_id deliveryId deliveries message message_id messageId messages content body text reply_to replyTo thread_id conversation_id channel channel_id kind status unread acknowledged acknowledge limit cursor next_cursor polling_active data result results events event_id eventId nextSteps trusted allowed reply_mode").split(" "));
   // Render only a bounded schema tree; never raw result strings/values.
@@ -100,11 +191,15 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     connectButton.disabled = disconnectButton.disabled = refreshButton.disabled = busy || next === 'unknown';
     if (next !== 'connecting') clearAuthorization();
   }
-  async function api(suffix, method = 'GET') {
+  async function api(suffix, method = 'GET', payload={}) {
     const response = await requestFetch(`${BASE}/${suffix}`, { method, headers: { 'content-type': 'application/json' },
-      ...(method === 'POST' ? { body: '{}' } : {}) });
+      ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}) });
     const data = await response.json();
-    if (!response.ok && !warningCode(data)) throw Error('connector request failed');
+    if (!response.ok && !warningCode(data)) {
+      const error=Error('connector request failed');
+      if(data?.code==='relay-revocation-save-failed')error.code=data.code;
+      throw error;
+    }
     return data;
   }
   async function update(action = 'status') {
@@ -129,6 +224,8 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
       }
       paint(next, null, code);
       renderIdentity(answer);
+      if(answer.inboxWarning==='relay-inbox-settings-write-failed'||answer.inboxWarning==='relay-revocation-save-failed')details.textContent+=' '+INBOX_REVOKE_WARNING;
+      await loadInbox(v).catch(()=>{if(inboxState&&!panel.hidden&&v===version)inboxState.textContent='Não foi possível verificar as rotas.';});
     } catch {
       if (v === version && !panel.hidden) {
         paint('error', warning ? null : 'O serviço local do conector não respondeu. Atualize o status e tente novamente.', warning);
@@ -153,6 +250,7 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     stopPolling();
     panel.hidden = true;
     renderIdentity(null);
+    clearNonce();
     open.setAttribute('aria-expanded', 'false');
     open.focus();
   }
@@ -177,12 +275,14 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
   connectButton.onclick = () => update('connect');
   disconnectButton.onclick = () => update('disconnect');
   if(diagButton)diagButton.onclick=diagnose;
+  if(inboxConfigure)inboxConfigure.onclick=()=>configureInbox(false);
+  if(inboxDisable)inboxDisable.onclick=()=>configureInbox(true);
   panel.addEventListener('click', (event) => { if (event.target === panel) hide(); });
   doc.addEventListener('keydown', (event) => {
     if (panel.hidden) return;
     if (event.key === 'Escape') { event.preventDefault(); hide(); }
     if (event.key === 'Tab') {
-      const focusable = [close, connectButton, disconnectButton, refreshButton, authorization, diagButton].filter(x => x && !x.hidden && !x.disabled);
+      const focusable = [close, connectButton, disconnectButton, refreshButton, authorization, diagButton,...(inboxPanel&&!inboxPanel.hidden?[inboxProject,inboxSender,inboxSenderId,...(!inboxCalibration.hidden?[inboxMessage,inboxDelivery,inboxMarker,inboxAck]:[]),inboxConsent,...inboxSuggestionButtons,inboxConfigure,inboxDisable]:[])].filter(x => x && !x.hidden && !x.disabled);
       const first = focusable[0], last = focusable.at(-1);
       if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first?.focus(); }

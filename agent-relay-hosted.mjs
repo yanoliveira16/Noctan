@@ -210,7 +210,7 @@ export function createRelayCoordinatorInbox({transport, store, getConfig, resolv
   }
   return { status:snapshot, tick,
     start(){ if(started)return;started=true;void schedule(); },
-    stop(){started=false;epoch++;if(timer)clearTimer(timer);timer=null;last={state:"disabled",delivered:0,pending:0};}
+    stop(){started=false;epoch++;if(timer)clearTimer(timer);timer=null;last={state:"disabled",delivered:0,pending:0};return busy||Promise.resolve();}
   };
 }
 
