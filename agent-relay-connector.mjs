@@ -379,7 +379,7 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
           invoke:async req=>{ensure(record);const result=await record.client.callTool(req,undefined,{timeout:15000});ensure(record);return result;}});
       } finally {record.diagnosticInFlight=false;}
     },
-    hostedInboxTransport(normalizePage) {
+    hostedInboxTransport(normalizePage,verifyAcknowledgement) {
       const record=current;ensure(record);
       if(status!=="connected"||record.hosted?.state!=="verified"||!record.hosted.inboxAvailable)
         throw Error("Identidade do Agent Relay não verificada.");
@@ -404,7 +404,7 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
           roster.agents.filter(a=>a.is_mine===true&&a.agent_id===sender.senderId&&
             (a.name===sender.senderName||a.address===sender.senderName)).length===1;
       };
-      return createHostedInboxTransport({tools:record.tools,invoke,identity,normalizePage,verifyOwnedSender});
+      return createHostedInboxTransport({tools:record.tools,invoke,identity,normalizePage,verifyAcknowledgement,verifyOwnedSender});
     },
     async proxyServer() {
       const record = current; ensure(record);

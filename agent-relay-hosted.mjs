@@ -78,7 +78,7 @@ export async function discoverHostedRelay({ tools, invoke }) {
 // Shared-sessions uses durable delivery_id acknowledgments, not the cursor of relay-events.
 // The exact raw response layout must be verified on Noctan's authorized session before enabling.
 // This adapter exposes only a documented read and acknowledge, never send/launch/admin tools.
-export function createHostedInboxTransport({ tools, invoke, identity, normalizePage, verifyOwnedSender }) {
+export function createHostedInboxTransport({ tools, invoke, identity, normalizePage, verifyAcknowledgement, verifyOwnedSender }) {
   return {
     identity,
     async read(expected) {
@@ -95,8 +95,10 @@ export function createHostedInboxTransport({ tools, invoke, identity, normalizeP
     async acknowledge(expected, deliveryIds) {
       need(same(identity(), expected) && Array.isArray(deliveryIds) && deliveryIds.length===1 && deliveryIds.every(id),
         "relay-ack-unverified");
-      const result=await invoke(relayArgs(tools,"check_relay_inbox",{acknowledge:deliveryIds}));
-      need(same(identity(),expected) && !result?.isError,"relay-ack-unverified");
+      // The provider's raw ACK result shape must be verified before sending one.
+      need(typeof verifyAcknowledgement==="function","relay-ack-wire-unverified");
+      const result=relayToolObject(await invoke(relayArgs(tools,"check_relay_inbox",{acknowledge:deliveryIds})));
+      need(same(identity(),expected)&&verifyAcknowledgement(result,expected,deliveryIds)===true,"relay-ack-unverified");
       // A returned batch may contain other deliveries. They are NOT acknowledged here.
       return {accepted:true};
     },
@@ -182,7 +184,8 @@ export function createRelayCoordinatorInbox({transport, store, getConfig, resolv
         record.state="noted"; await store.save(JSON.stringify(ledger)); delivered++;
       }
       if (!await current(d,r)) { pending++; continue; }
-      await transport.acknowledge(binding,[d.deliveryId]);
+      const ack=await transport.acknowledge(binding,[d.deliveryId]);
+      need(ack?.accepted===true,"relay-ack-unverified");
     }
     return {state:"polling",delivered,pending,lastCheck:now()};
   }

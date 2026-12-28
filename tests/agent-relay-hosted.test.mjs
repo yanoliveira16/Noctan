@@ -38,7 +38,7 @@ test("strict input schema blocks unknown required and ack parameter types",()=>{
 });
 test("shared-sessions inbox read without ack; ack exactly one durable delivery id",async()=>{
  const calls=[];const tr=createHostedInboxTransport({tools,identity:()=>identity,invoke:async x=>{calls.push(x);return {structuredContent:{}};},
- normalizePage:()=>({binding:identity,deliveries:[]}),verifyOwnedSender:async()=>true});
+ normalizePage:()=>({binding:identity,deliveries:[]}),verifyAcknowledgement:()=>true,verifyOwnedSender:async()=>true});
  await tr.read(identity);await tr.acknowledge(identity,["delivery-1"]);
  assert.deepEqual(calls.map(c=>c.arguments),[{}, {acknowledge:["delivery-1"]}]);
  await assert.rejects(()=>tr.acknowledge(identity,["one","two"]),/relay-ack/);
@@ -53,7 +53,7 @@ function worker(overrides={}){
  let disk=overrides.disk||null, conf={...identity,enabled:true,replyMode:"notes-only",revision:"v1",routes:[{senderId:"peer-1",projectId:"project-a",sessionId:"coordinator-a"}]},who=identity;
  const events=[],seen=new Set(),notes=[],acked=[];
  const transport={identity:()=>who, read:async()=>{events.push("read");return {binding:identity,deliveries:overrides.deliveries||[delivery()]};},
-   verifyOwnedSender:async()=>overrides.allowSender!==false, acknowledge:async(b,ids)=>{events.push("ack");assert.equal(b.agentId,agentId);acked.push(...ids);if(overrides.failAck)throw Error("offline");},...overrides.transport};
+   verifyOwnedSender:async()=>overrides.allowSender!==false, acknowledge:async(b,ids)=>{events.push("ack");assert.equal(b.agentId,agentId);acked.push(...ids);if(overrides.failAck)throw Error("offline");return {accepted:true};},...overrides.transport};
  const store={load:async()=>disk,save:async x=>{if(overrides.failStore)throw Error("disk");events.push("save");disk=x;}};
  const service=createRelayCoordinatorInbox({transport,store,getConfig:async()=>conf,resolveCoordinator:async(projectId,id)=>({id,projectId,projectRole:"coordinator",workspaceConnected:true,...overrides.target}),
   appendNotice:async data=>{events.push("notice");if(overrides.failNotice)return {durable:false};if(!seen.has(data.deliveryKey)){seen.add(data.deliveryKey);notes.push(data);}
@@ -109,4 +109,12 @@ test("explicit diagnostic reads once without ACK and returns only known structur
 test("diagnostic refuses a disconnected or replaced identity",async()=>{
  let calls=0;await assert.rejects(()=>inspectHostedInbox({tools,identity:()=>null,invoke:async()=>{calls++;}}),/relay-identity-unverified/);assert.equal(calls,0);
  let binding=identity;await assert.rejects(()=>inspectHostedInbox({tools,identity:()=>binding,invoke:async()=>{binding=null;return {structuredContent:{}};}}),/relay-identity-changed/);
+});
+
+test("no reviewed ACK wire or false receipt never reports acknowledgment",async()=>{
+ const calls=[];const invoke=async x=>{calls.push(x);return {structuredContent:{status:"error"}};};
+ const make=verifyAcknowledgement=>createHostedInboxTransport({tools,identity:()=>identity,invoke,normalizePage:()=>({binding:identity,deliveries:[]}),verifyAcknowledgement,verifyOwnedSender:async()=>true});
+ await assert.rejects(()=>make(undefined).acknowledge(identity,["id"]),/relay-ack-wire-unverified/);assert.equal(calls.length,0);
+ await assert.rejects(()=>make(()=>false).acknowledge(identity,["id"]),/relay-ack-unverified/);assert.equal(calls.length,1);
+ const f=worker({transport:{acknowledge:async()=>({accepted:false})}});assert.equal((await f.service.tick()).state,"paused-error");assert.equal(f.notes.length,1);
 });
