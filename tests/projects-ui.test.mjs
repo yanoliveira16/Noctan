@@ -145,7 +145,7 @@ test("rascunhos vinculados e payload nunca reatribuem sessões existentes",()=>{
 });
 test("painel do coordenador usa estado real do projeto e só dispara lote após confirmação",async()=>{
  const model={provider:"openai",model:"gpt-test",effort:"low"};
- const board={projectId:"pg",coordinatorId:"coord",threads:[{id:"coord",title:"Coordenador",role:"coordinator",status:"idle"},{id:"w1",role:"worker",title:"Rede",status:"waiting",queued:true,pendingPrompt:"Testar rede"},{id:"w2",role:"worker",title:"UI",status:"running",active:true}],pullRequests:[{number:"42",url:"https://github.com/yan/primal-gods/pull/42",sessionId:"w2"},{number:"99",url:"https://example.invalid/pull/99",sessionId:"w1"}],artifacts:[{name:"proof.png",url:"/api/attachments/proof.png",sessionId:"w1"},{name:"bad.png",url:"https://example.invalid/bad.png"}],model,limit:{blocked:0,resetAt:null}};
+ const board={projectId:"pg",coordinatorId:"coord",threads:[{id:"coord",title:"Coordenador",role:"coordinator",status:"idle"},{id:"w1",role:"worker",title:"Rede",status:"waiting",queued:true,pendingPrompt:"Testar rede"},{id:"w2",role:"worker",title:"UI",status:"running",active:true},{id:"w3",role:"worker",title:"Auditoria",status:"completed",runStatus:"completed"}],pullRequests:[{number:"42",url:"https://github.com/yan/primal-gods/pull/42",sessionId:"w2",state:"OPEN",checkedAt:"2026-12-28T00:00:00Z"},{number:"43",url:"https://github.com/yan/primal-gods/pull/43",sessionId:"w2",state:"MERGED"},{number:"99",url:"https://example.invalid/pull/99",sessionId:"w1"}],artifacts:[{name:"proof.png",url:"/api/attachments/proof.png",sessionId:"w1"},{name:"bad.png",url:"https://example.invalid/bad.png"}],model,limit:{blocked:0,resetAt:null}};
  const f=fixture({ss:[...initialSessions,{id:"coord",projectId:"pg",title:"Coordenador",projectRole:"coordinator"}],customRequest:(url,method,body)=>{
    if(url.endsWith("/board"))return board;
    if(url.endsWith("/dispatch"))return {accepted:body.ids,projectId:"pg",model};
@@ -154,15 +154,20 @@ test("painel do coordenador usa estado real do projeto e só dispara lote após 
  await f.view.refresh();f.select("coord","pg");await new Promise(r=>setImmediate(r));
  assert.equal(f.$("projectBoard").hidden,false);
  assert.match(f.$("projectBoardContent").textContent,/Aguardando você.*Rede.*Testar rede/);
- assert.match(f.$("projectBoardContent").textContent,/Em andamento.*UI/);
- assert.match(f.$("projectBoardContent").textContent,/Artefatos.*proof.png.*Aguardando você.*Em andamento.*PR #42/);
- assert.doesNotMatch(f.$("projectBoardContent").textContent,/PR #99|bad.png/);
- assert.equal(f.$("projectBoardThreadCount").textContent,"3");
+ assert.match(f.$("projectBoardContent").textContent,/Trabalhando.*UI.*#42/);
+ assert.match(f.$("projectBoardContent").textContent,/Aguardando você.*Rede.*proof.png/);
+ assert.doesNotMatch(f.$("projectBoardContent").textContent,/#99|bad.png/);
+ assert.equal(f.$("projectBoardThreadCount").textContent,"4");
+ assert.ok(f.find(f.$("projectBoardContent"),e=>e.className==="boardPrLink open"&&e.textContent.includes("#42")));
+ assert.ok(f.find(f.$("projectBoardContent"),e=>e.className==="boardPrLink unknown"&&e.textContent.includes("#43")));
+ assert.ok(f.find(f.$("projectBoardContent"),e=>e.className==="boardStatus running live"));
+ const resolved=f.find(f.$("projectBoardContent"),e=>e.className==="boardGroupHead"&&e.textContent.includes("Resolvidos"));assert.equal(resolved.attributes["aria-expanded"],"false");
  assert.equal(f.$("projectBoardLimit").hidden,true);assert.equal(f.$("projectBoardLimit").textContent,"");
  board.limit.blocked=1;f.view.render();assert.equal(f.$("projectBoardLimit").hidden,false);assert.match(f.$("projectBoardLimit").textContent,/1 tarefa.*reset não informado/);
  board.limit.blocked=0;f.view.render();assert.equal(f.$("projectBoardLimit").hidden,true);
- f.$("projectBoardNavToggle").onclick();assert.match(f.main.className,/projectBoardNavOpen/);
- f.$("projectBoardNavToggle").onclick();assert.doesNotMatch(f.main.className,/projectBoardNavOpen/);
+ assert.match(f.main.className,/projectBoardNavOpen/);assert.equal(f.$("projectBoardNavToggle").hidden,true);
+ f.$("shellSidebarClose").onclick();assert.match(f.main.className,/shellNavClosed/);assert.equal(f.$("projectBoardNavToggle").hidden,false);
+ f.$("projectBoardNavToggle").onclick();assert.doesNotMatch(f.main.className,/shellNavClosed/);
  f.$("projectBoardExpand").onclick();assert.match(f.main.className,/projectBoardWide/);
  f.$("projectBoardExpand").onclick();assert.doesNotMatch(f.main.className,/projectBoardWide/);
  const content=f.$("projectBoardContent");
@@ -173,8 +178,11 @@ test("painel do coordenador usa estado real do projeto e só dispara lote após 
  f.$("projectBoardSearch").value="Rede";f.$("projectBoardSearch").oninput();assert.equal(body().hidden,false);
  f.$("projectBoardSearch").value="";f.$("projectBoardSearch").oninput();assert.equal(body().hidden,true);
  panelHead().onclick();assert.equal(body().hidden,false);
- const pin=f.find(content,e=>e.className.split(" ").includes("boardCoordinator"));
+ assert.equal(f.find(content,e=>e.className.split(" ").includes("boardCoordinator")),undefined);
+ f.select("w2","pg");const pin=f.find(content,e=>e.className.split(" ").includes("boardCoordinator"));
  await pin.onclick();assert.equal(f.opened.at(-1),"coord");assert.equal(f.calls.filter(c=>c.url.endsWith("/coordinator")).length,0);
+ f.$("projectLibraryBtn").onclick();assert.match(content.textContent,/Sua biblioteca.*proof.png/);f.$("projectBoardThreadsTab").onclick();
+ f.$("projectBoardFilter").onclick();assert.equal(f.$("projectBoardFilter").attributes["aria-pressed"],"true");assert.doesNotMatch(content.textContent,/Resolvidos/);f.$("projectBoardFilter").onclick();
  assert.equal(f.calls.filter(c=>c.url.endsWith("/dispatch")).length,0);
  f.$("projectBoardResume").checked=true;
  await f.$("projectBoardLaunch").onclick();
@@ -185,7 +193,7 @@ test("painel do coordenador usa estado real do projeto e só dispara lote após 
  assert.equal(f.$("projectBoardSearchRow").hidden,true);assert.equal(f.$("projectBoardActions").hidden,true);
  f.select(null,null);
  assert.equal(f.$("projectBoard").hidden,true);
- assert.equal(f.$("projectBoardNavToggle").hidden,true);assert.equal(f.$("projectFocusSettings").hidden,true);
+ assert.equal(f.$("projectBoardNavToggle").hidden,true);assert.equal(f.$("projectFocusSettings").hidden,false);
 });
 
 const realApp = (await readFile(new URL("../public/app.js",import.meta.url),"utf8")).replace(/\r\n/g,"\n");
