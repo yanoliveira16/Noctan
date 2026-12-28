@@ -91,8 +91,8 @@ test("Android keeps the working pairing and shows its version", async () => {
     read("mobile/android/app/src/main/assets/index.html"),
     read("mobile/android/app/src/main/java/app/noctan/mobile/MainActivity.java"),
   ]);
-  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await projects\.refreshList\(\);await loadSessions\(false\)/);
-  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await projects\.refreshList\(\);await loadSessions\(true\)/);
+  assert.match(mobile, /await refreshStatus\(\);assertConnection\(epoch\);rememberConnection\(\);await projects\.refreshList\(\);assertConnection\(epoch\);await loadSessions\(false\)/);
+  assert.match(mobile, /await refreshStatus\(\);assertConnection\(epoch\);rememberConnection\(\);await projects\.refreshList\(\);assertConnection\(epoch\);await loadSessions\(true\)/);
   assert.match(mobile, /\$\("appVersion"\)\.textContent="v"\+window\.NoctanNative\.getVersion\(\)/);
   assert.match(activity, /public String getVersion\(\) \{ return BuildConfig\.VERSION_NAME; \}/);
 });
@@ -111,3 +111,4 @@ test("phone hides empty terminal-task agents and only paints Agents purple while
   assert.match(mobile, /classList\.toggle\("running",state\.agents\.some/);
   assert.match(mobile, /\.agentsBtn\.running\{/);
 });
+

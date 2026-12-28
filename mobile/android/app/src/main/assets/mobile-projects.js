@@ -38,12 +38,13 @@ function mountReplyGesture(element,onReply){
 function createProjects({doc,api,isBusy,newThread,openThread,sessionSummary,refreshSessions,closeSidebar,downloadArtifact,openPr,confirmAction=msg=>global.confirm(msg)}){
   const $=id=>doc.getElementById(id), panel=$("mobileProjects"),root=$("mobileProjectContent"),title=$("mobileProjectTitle");
   let listSequence=0,items=[],selected=null,tab="threads",board=null,seq=0,loaded=false,available=false,error="",busy=false,nextRefresh=0,boardSig="",proposal={name:"",prompt:""};
-  const chosen=new Set();
+  const chosen=new Set();let connectionGeneration=0;const currentConnection=g=>g===connectionGeneration;
+  function assertGeneration(g){if(!currentConnection(g)){const error=Error("Conexão mudou; resposta anterior descartada.");error.staleConnection=true;throw error;}}
   const find=id=>items.find(p=>p.id===id);
   const make=(tag,text,cls="")=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
   const button=(text,fn,cls="projectAction")=>{const b=make("button",text,cls);b.type="button";b.onclick=fn;return b;};
   const notice=text=>make("p",text,"mobileProjectNotice");
-  const call=async(path,method="GET",body)=>await (await api(path,{method,...(method!=="GET"?{body:JSON.stringify(body)}:{})})).json();
+  const call=async(path,method="GET",body)=>{const generation=connectionGeneration;try{const value=await (await api(path,{method,...(method!=="GET"?{body:JSON.stringify(body)}:{})})).json();assertGeneration(generation);return value;}catch(error){assertGeneration(generation);throw error;}};
   const route=(id,suffix="")=>{if(!validId(id))throw Error("Projeto inválido.");return "/api/projects/"+encodeURIComponent(id)+suffix;};
   async function refreshList(){
     const n=++listSequence;
@@ -51,14 +52,14 @@ function createProjects({doc,api,isBusy,newThread,openThread,sessionSummary,refr
     catch(e){if(n===listSequence){loaded=true;available=false;items=[];error="Projetos indisponíveis. Atualize também o Noctan do PC.";}}
     return items;
   }
-  function reset(){seq++;listSequence++;items=[];selected=null;board=null;boardSig="";chosen.clear();proposal={name:"",prompt:""};available=loaded=false;busy=false;error="";panel.hidden=true;root.replaceChildren();}
+  function reset(){connectionGeneration++;seq++;listSequence++;const editor=$("mobileProjectEditor");if(editor?.open)editor.close();items=[];selected=null;board=null;boardSig="";chosen.clear();proposal={name:"",prompt:""};available=loaded=false;busy=false;error="";panel.hidden=true;root.replaceChildren();}
   function getList(){return items.slice();}
   function folderInfo(p){return p.workspaceConnected?"Pasta própria conectada":p.workspace?"Pasta indisponível no PC":"Sem pasta própria · configure no PC";}
   function setTab(value){tab=value;render();}
   async function showDirectory(){
     if(isBusy())throw Error("Aguarde o envio desta conversa para trocar de projeto.");
     closeSidebar();selected=null;board=null;chosen.clear();seq++;panel.hidden=false;error="";render();
-    await refreshList();if(!selected)render();
+    const generation=connectionGeneration;await refreshList();if(currentConnection(generation)&&!selected&&!panel.hidden)render();
   }
   async function showProject(id){
     if(isBusy())throw Error("Aguarde o envio desta conversa para trocar de projeto.");
@@ -83,47 +84,50 @@ function createProjects({doc,api,isBusy,newThread,openThread,sessionSummary,refr
   function close(){seq++;panel.hidden=true;}
   async function safe(fn){
     if(busy)return;
-    busy=true;error="";try{await fn();}
-    catch(e){error=e.message||"Não foi possível concluir.";}finally{busy=false;if(!panel.hidden)render();}
+    const generation=connectionGeneration;busy=true;error="";try{await fn();}
+    catch(e){if(currentConnection(generation))error=e.message||"Não foi possível concluir.";}finally{if(currentConnection(generation)){busy=false;if(!panel.hidden)render();}}
   }
   async function coordinator(id){
-    const r=await call(route(id,"/coordinator"),"POST",{});
-    if(r.projectId!==id||!validId(r.sessionId)||r.sessionId!=="project-coordinator-"+id)throw Error("Coordenador inválido.");
-    await refreshSessions();await openThread(r.sessionId,id);close();
+    const generation=connectionGeneration,r=await call(route(id,"/coordinator"),"POST",{});
+    assertGeneration(generation);if(r.projectId!==id||!validId(r.sessionId)||r.sessionId!=="project-coordinator-"+id)throw Error("Coordenador inválido.");
+    await refreshSessions();assertGeneration(generation);await openThread(r.sessionId,id);if(currentConnection(generation))close();
   }
   async function dispatch(p){
+    const generation=connectionGeneration;
     if(!board||board.projectId!==p.id||!p.workspaceConnected||p.archived||!chosen.size||!board.model)return;
     const ids=[...chosen];const pending=board.threads.filter(t=>ids.includes(t.id)&&t.queued&&!t.preparing);
     if(pending.length!==ids.length)throw Error("O lote mudou. Atualize o quadro.");
     const m=board.model,model={provider:m.provider,model:m.model,effort:m.effort};
     if(!confirmAction("Disparar "+ids.length+" tarefa(s) no projeto "+p.name+" com "+model.provider+" / "+model.model+" / "+model.effort+"? Usa o limite do provedor configurado."))return;
     const r=await call(route(p.id,"/dispatch"),"POST",{ids,model,resumeOnRestart:false});
-    if(r.projectId!==p.id||!Array.isArray(r.accepted)||r.accepted.some(id=>!ids.includes(id)))throw Error("Resposta de lote inválida.");
-    chosen.clear();await refreshSessions();board=null;boardSig="";
+    assertGeneration(generation);if(r.projectId!==p.id||!Array.isArray(r.accepted)||r.accepted.some(id=>!ids.includes(id)))throw Error("Resposta de lote inválida.");
+    chosen.clear();await refreshSessions();assertGeneration(generation);board=null;boardSig="";
     // Refresh after busy clears: never synthesize 'running' from accepted.
-    nextRefresh=0;setTimeout(()=>refreshBoard(true),0);
+    nextRefresh=0;setTimeout(()=>{if(currentConnection(generation))refreshBoard(true);},0);
   }
   async function propose(p){
+    const generation=connectionGeneration;
     const name=$("mobileTaskTitle").value.trim(),prompt=$("mobileTaskPrompt").value.trim();
     if(!name||!prompt)return;
-    await call(route(p.id,"/proposals"),"POST",{tasks:[{title:name,prompt}]});proposal={name:"",prompt:""};board=null;boardSig="";
-    nextRefresh=0;setTimeout(()=>refreshBoard(true),0);
+    await call(route(p.id,"/proposals"),"POST",{tasks:[{title:name,prompt}]});assertGeneration(generation);proposal={name:"",prompt:""};board=null;boardSig="";
+    nextRefresh=0;setTimeout(()=>{if(currentConnection(generation))refreshBoard(true);},0);
   }
   async function saveProject(p,fields){
+    const generation=connectionGeneration;
     if(p)await call(route(p.id),"PATCH",fields);else await call("/api/projects","POST",fields);
-    await refreshList();if(p){board=null;boardSig="";nextRefresh=0;setTimeout(()=>refreshBoard(true),0);}
+    assertGeneration(generation);await refreshList();assertGeneration(generation);if(p){board=null;boardSig="";nextRefresh=0;setTimeout(()=>{if(currentConnection(generation))refreshBoard(true);},0);}
     else{selected=null;board=null;tab="threads";}
   }
   function showEditor(p){
-    const dialog=$("mobileProjectEditor");$("mobileProjectEditorTitle").textContent=p?"Editar projeto":"Novo projeto";
+    const generation=connectionGeneration,dialog=$("mobileProjectEditor");$("mp_save").disabled=false;$("mobileProjectEditorTitle").textContent=p?"Editar projeto":"Novo projeto";
     for(const key of ["name","description","repo","instructions","context"])$("mp_"+key).value=p?.[key]||"";
     $("mp_shareThreadContext").checked=Boolean(p?.shareThreadContext);
     $("mp_workspace").textContent=p?.workspace||"Defina/conecte a pasta no Noctan do PC.";
     $("mp_archivedRow").hidden=!p; $("mp_archived").checked=Boolean(p?.archived);
     $("mp_error").textContent="";
-    $("mobileProjectEditorForm").onsubmit=async e=>{e.preventDefault();const fields={};for(const key of ["name","description","repo","instructions","context"])fields[key]=$("mp_"+key).value;fields.shareThreadContext=$("mp_shareThreadContext").checked;
+    $("mobileProjectEditorForm").onsubmit=async e=>{e.preventDefault();if(!currentConnection(generation))return;const fields={};for(const key of ["name","description","repo","instructions","context"])fields[key]=$("mp_"+key).value;fields.shareThreadContext=$("mp_shareThreadContext").checked;
       if(p){fields.archived=$("mp_archived").checked;if(fields.archived!==Boolean(p.archived)&&!confirmAction(fields.archived?"Arquivar este projeto? As conversas continuam salvas.":"Reativar este projeto?"))return;}
-      $("mp_save").disabled=true;try{await saveProject(p,fields);dialog.close();render();}catch(err){$("mp_error").textContent=err.message||"Não foi possível salvar.";}finally{$("mp_save").disabled=false;}};
+      $("mp_save").disabled=true;try{await saveProject(p,fields);assertGeneration(generation);dialog.close();render();}catch(err){if(currentConnection(generation))$("mp_error").textContent=err.message||"Não foi possível salvar.";}finally{if(currentConnection(generation))$("mp_save").disabled=false;}};
     dialog.showModal();
   }
   function safePr(pr,p){
@@ -174,7 +178,7 @@ function createProjects({doc,api,isBusy,newThread,openThread,sessionSummary,refr
       for(const t of threads){
         if(!validId(t.id))continue;
         const tile=make("div",undefined,"mobileProjectThread");
-        const open=button(t.title||"Conversa",()=>safe(async()=>{await openThread(t.id,p.id);close();}),"projectThreadTitle");
+        const open=button(t.title||"Conversa",()=>safe(async()=>{const generation=connectionGeneration;await openThread(t.id,p.id);if(currentConnection(generation))close();}),"projectThreadTitle");
         tile.append(open,make("small",labelStatus(t),"projectStatus"));
         if(t.launchError)tile.append(notice(t.launchError));
         if(tab==="tasks"&&t.queued&&typeof t.pendingPrompt==="string"){
@@ -226,3 +230,4 @@ function createProjects({doc,api,isBusy,newThread,openThread,sessionSummary,refr
 }
 global.NoctanMobileProjects={createProjects,replySelector,replyMatchesSession,mountReplyGesture,horizontalReply,labelStatus,labelPR};
 })(globalThis);
+

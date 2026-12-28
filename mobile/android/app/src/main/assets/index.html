@@ -76,11 +76,14 @@ const DEFAULT_BASE=(window.NoctanNative&&window.NoctanNative.getDefaultBase)?win
 const DEFAULT_TOKEN=(window.NoctanNative&&window.NoctanNative.getDefaultToken)?window.NoctanNative.getDefaultToken():"";
 const state={base:localStorage.getItem("base")||DEFAULT_BASE,token:localStorage.getItem("token")||DEFAULT_TOKEN,current:null,session:null,sessions:[],newProjectId:null,explicitNew:false,sessionSequence:0,connectionEpoch:0,reply:null,drafts:new Map(),sending:false,loading:false,config:null,pending:[],streaming:false,assistant:null,progress:null,agents:[],selectedAgentId:null,agentSending:new Set(),slashCommands:[{name:"compact",description:"Compactar contexto"},{name:"context",description:"Ver contexto"},{name:"cost",description:"Ver custo"},{name:"init",description:"Criar instruções"},{name:"review",description:"Revisar alterações"}]};
 const $=id=>document.getElementById(id);
+function connectionCurrent(epoch){return epoch===state.connectionEpoch;}
+function assertConnection(epoch){if(!connectionCurrent(epoch)){const error=Error("Conexão mudou; resposta anterior descartada.");error.staleConnection=true;throw error;}}
+let voiceScope=null;
 function authHeaders(extra={}){return {Authorization:"Bearer "+state.token,...extra}}
 // <img> não manda o token: anexos do PC são baixados com autorização e viram blob (com cache).
 const imageCache=new Map();
-function setImageSource(img,src){if(!src.startsWith(state.base+"/api/")){img.src=src;return}if(!imageCache.has(src))imageCache.set(src,fetch(src,{headers:authHeaders()}).then(r=>{if(!r.ok)throw Error("HTTP "+r.status);return r.blob()}).then(b=>URL.createObjectURL(b)).catch(e=>{imageCache.delete(src);throw e}));imageCache.get(src).then(url=>{img.src=url}).catch(()=>{img.alt="Imagem indisponível"})}
-async function api(path,opt={}){const epoch=state.connectionEpoch;const res=await fetch(state.base+path,{...opt,headers:authHeaders({"content-type":"application/json",...(opt.headers||{})})});if(epoch!==state.connectionEpoch)throw Error("Conexão mudou; resposta anterior descartada.");if(!res.ok){let j={};try{j=await res.json()}catch{}const error=Error(j.error||("HTTP "+res.status));error.status=res.status;throw error}return res}
+function setImageSource(img,src){const epoch=state.connectionEpoch;if(!src.startsWith(state.base+"/api/")){img.src=src;return}if(!imageCache.has(src)){const promise=fetch(src,{headers:authHeaders()}).then(r=>{assertConnection(epoch);if(!r.ok)throw Error("HTTP "+r.status);return r.blob()}).then(b=>{assertConnection(epoch);return URL.createObjectURL(b)}).catch(e=>{if(imageCache.get(src)===promise)imageCache.delete(src);throw e});imageCache.set(src,promise);}imageCache.get(src).then(url=>{if(connectionCurrent(epoch))img.src=url}).catch(()=>{if(connectionCurrent(epoch))img.alt="Imagem indisponível"})}
+async function api(path,opt={}){const epoch=state.connectionEpoch;let res;try{res=await fetch(state.base+path,{...opt,headers:authHeaders({"content-type":"application/json",...(opt.headers||{})})});}catch(error){assertConnection(epoch);throw error;}assertConnection(epoch);if(!res.ok){let j={};try{j=await res.json()}catch{}assertConnection(epoch);const error=Error(j.error||("HTTP "+res.status));error.status=res.status;throw error}return res}
 const replyTools=window.NoctanMobileProjects;
 function draftKey(id=state.current,project=id?(state.session?.projectId||null):state.newProjectId,assigned=state.session?.projectAssignedAt||""){return id?JSON.stringify(["session",id,project||null,assigned]):project?"new:project:"+project:"new";}
 function saveCurrentDraft(){state.drafts.set(draftKey(),{text:$("prompt").value,pending:[...state.pending],reply:state.reply});}
@@ -90,29 +93,32 @@ function clearReply(){state.reply=null;paintReply();}
 function chooseReply(ref,text){if(state.current!==ref.sessionId||!replyTools.replyMatchesSession(ref,state.session))return;state.reply={ref,text:String(text||"").slice(0,700)};paintReply();$("prompt").focus();}
 function contextLabel(){const move=$("mobileMoveBtn");move.hidden=!state.current||!state.session||state.session.liveActive||state.session.inFlight||state.session.pendingPrompt||["worker","coordinator"].includes(state.session.projectRole);const projectId=state.current?(state.session?.projectId||null):state.newProjectId;const p=projects.find(projectId);const b=$("mobileContextBtn");b.hidden=!projectId;b.textContent=p?.name||"Projeto vinculado";$("workspaceLabel").textContent=p?.effectiveWorkspace||p?.workspace||"Noctan remoto";b.onclick=()=>projects.showProject(projectId).catch(e=>addMsg("system",e.message));}
 function beginNewProject(id=null){if(state.streaming||state.sending||state.loading)throw Error("Aguarde o envio em andamento.");saveCurrentDraft();state.sessionSequence++;state.current=null;state.newProjectId=id;state.explicitNew=true;state.renderSig=null;renderSession({id:null,messages:[],projectId:id});restoreCurrentDraft();renderSessions();closeSidebar();}
-function resetConnection(base,token){if(base===state.base&&token===state.token)return;state.connectionEpoch++;state.sessionSequence++;if($("previewDialog").open)$("previewDialog").close();$("previewImage").removeAttribute("src");state.current=null;state.newProjectId=null;state.explicitNew=false;state.session=null;state.sessions=[];state.drafts.clear();state.agentSending.clear();state.pending=[];state.reply=null;state.renderSig=null;state.config=null;state.loading=false;state.assistant=null;projects.reset();$("prompt").value="";$("chat").replaceChildren();renderPending();paintReply();for(const promise of imageCache.values())promise.then(u=>URL.revokeObjectURL(u)).catch(()=>{});imageCache.clear();state.base=base;state.token=token;renderSessions();contextLabel();}
+function resetConnection(base,token){if(base===state.base&&token===state.token)return;state.connectionEpoch++;state.sessionSequence++;voiceScope=null;pullBusy=false;pullActive=false;pull.classList.remove("show","loading");for(const id of ["previewDialog","mobileMoveDialog","mobileProjectEditor"])if($(id).open)$(id).close();$("previewImage").removeAttribute("src");state.current=null;state.newProjectId=null;state.explicitNew=false;state.session=null;state.sessions=[];$("conversationTitle").textContent="Nova conversa";state.drafts.clear();state.agentSending.clear();state.pending=[];state.reply=null;state.renderSig=null;state.config=null;state.loading=false;state.streaming=false;state.sending=false;state.assistant=null;state.progress=null;state.agents=[];state.selectedAgentId=null;setAgents([]);$("agentDetail").replaceChildren();closeAgents();$("stopBtn").classList.add("hidden");projects.reset();$("prompt").value="";$("chat").replaceChildren();renderPending();paintReply();for(const promise of imageCache.values())promise.then(u=>URL.revokeObjectURL(u)).catch(()=>{});imageCache.clear();state.base=base;state.token=token;renderSessions();contextLabel();}
 async function showMove(){
   if(!state.current||state.streaming||state.sending||state.session?.liveActive||state.session?.inFlight)throw Error("Conclua a execução antes de mover a conversa.");
-  await projects.refreshList();if(!projects.available())throw Error("Projetos indisponíveis.");
+  const id=state.current,source=state.session?.projectId||null,assigned=state.session?.projectAssignedAt||null,epoch=state.connectionEpoch;
+  const owns=()=>connectionCurrent(epoch)&&state.current===id&&(state.session?.projectId||null)===source&&(state.session?.projectAssignedAt||null)===assigned;
+  await projects.refreshList();assertConnection(epoch);if(!owns())return;if(!projects.available())throw Error("Projetos indisponíveis.");
   const select=$("mobileMoveSelect");select.replaceChildren();
   for(const p of [{id:"",name:"Sem projeto"},...projects.getList().filter(p=>!p.archived)]){const option=document.createElement("option");option.value=p.id;option.textContent=p.name;select.append(option);}
-  select.value=state.session?.projectId||"";const id=state.current,source=state.session?.projectId||null,epoch=state.connectionEpoch;
-  $("mobileMoveError").textContent="";
-  $("mobileMoveSave").onclick=async()=>{const target=select.value||null;if(target===source){$("mobileMoveDialog").close();return;}if(state.current!==id||state.connectionEpoch!==epoch)return;
+  select.value=source||"";
+  $("mobileMoveError").textContent="";$("mobileMoveSave").disabled=false;
+  $("mobileMoveSave").onclick=async()=>{const target=select.value||null;if(target===source){$("mobileMoveDialog").close();return;}if(!owns())return;
     if(!window.confirm("Mover esta conversa? O histórico permanece, mas o contexto anterior não será compartilhado."))return;
     $("mobileMoveSave").disabled=true;try{
       const result=await (await api("/api/sessions/"+encodeURIComponent(id)+"/project",{method:"POST",body:JSON.stringify({projectId:target})})).json();
+      assertConnection(epoch);if(!owns())return;
       if(!result.ok||result.sessionId!==id||result.projectId!==target)throw Error("Destino não confirmado.");
-      await refreshSessionSummaries();await openSession(id,true,target);$("mobileMoveDialog").close();
-    }catch(e){$("mobileMoveError").textContent=e.message||"Não foi possível mover.";}finally{$("mobileMoveSave").disabled=false;}
+      await refreshSessionSummaries();assertConnection(epoch);if(!owns())return;await openSession(id,true,target);if(connectionCurrent(epoch))$("mobileMoveDialog").close();
+    }catch(e){if(connectionCurrent(epoch))$("mobileMoveError").textContent=e.message||"Não foi possível mover.";}finally{if(connectionCurrent(epoch))$("mobileMoveSave").disabled=false;}
   };
   closeSidebar();$("mobileMoveDialog").showModal();
 }
 
-function projectError(e){addMsg("system",e?.message||"Não foi possível abrir o projeto.");}
+function projectError(e){if(!e?.staleConnection)addMsg("system",e?.message||"Não foi possível abrir o projeto.");}
 async function fetchArtifact(name,url){
   const epoch=state.connectionEpoch;
-  const assertCurrent=()=>{if(epoch!==state.connectionEpoch)throw Error("Conexão mudou; artefato anterior descartado.");};
+  const assertCurrent=()=>{if(epoch!==state.connectionEpoch){const error=Error("Conexão mudou; artefato anterior descartado.");error.staleConnection=true;throw error;}};
   if(!/^[A-Za-z0-9._-]{1,250}$/.test(name)||name==="."||name===".."||url!=="/api/attachments/"+encodeURIComponent(name))throw Error("Artefato inválido.");
   const r=await api(url),limit=20*1024*1024;let size=0;const chunks=[];
   if(Number(r.headers.get("content-length")||0)>limit)throw Error("Artefato acima de 20 MiB. Abra no computador.");
@@ -227,9 +233,10 @@ function renderSession(s){
   if(active)progress("Pensando...");else $("runStatus").textContent="Aguardando mensagem";
   $("chat").scrollTop=$("chat").scrollHeight;contextLabel();
 }
-async function refreshSessionSummaries(){const rows=await (await api("/api/sessions-summary")).json();if(!Array.isArray(rows))throw Error("Lista inválida.");state.sessions=rows;renderSessions();}
+async function refreshSessionSummaries(){const epoch=state.connectionEpoch;let rows;try{rows=await (await api("/api/sessions-summary")).json();}catch(error){assertConnection(epoch);throw error;}assertConnection(epoch);if(!Array.isArray(rows))throw Error("Lista inválida.");state.sessions=rows;renderSessions();}
 async function loadSessions(keep=true){
-  await refreshSessionSummaries();
+  const epoch=state.connectionEpoch;
+  await refreshSessionSummaries();assertConnection(epoch);
   if(state.loading||state.streaming)return;
   if(state.current&&state.sessions.some(x=>x.id===state.current)){await openSession(state.current,false);return;}
   if(!state.explicitNew&&state.sessions.length){await openSession(state.sessions[0].id,false,state.sessions[0].projectId||null);return;}
@@ -238,16 +245,17 @@ async function loadSessions(keep=true){
 function modelName(v){return ({opus:"Opus 5.5",fable:"Fable 5.1",sonnet:"Sonnet 5.5",haiku:"Haiku 5.5"}[v]||v)}
 function effortName(v){return ({low:"Baixo",medium:"Médio",high:"Alto"}[v]||v)}
 function syncProviderModels(){const provider=$("providerSelect").value;const configured=provider==="openai"?(state.config?.openaiModel||"gpt-5.4"):(state.config?.anthropicModel||state.config?.model||"sonnet");const select=$("modelSelect");if(![...select.options].some(o=>o.value===configured&&o.dataset.provider===provider)){const option=document.createElement("option");option.value=configured;option.dataset.provider=provider;option.textContent=modelName(configured);select.append(option);}for(const option of select.options)option.hidden=option.dataset.provider!==provider;select.value=configured}
-async function refreshStatus(){try{const st=await (await api("/api/status")).json();state.config=st.config;const provider=st.config.provider==="openai"?"openai":"anthropic",model=provider==="openai"?(st.config.openaiModel||"gpt-5.4"):(st.config.anthropicModel||st.config.model||"sonnet"),effort=st.config.effort||"medium";$("providerSelect").value=provider;syncProviderModels();$("modelSelect").value=model;$("effortSelect").value=effort;$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName(effort);const pc=st.discovery?.pcController;setStatus(true,pc?.localConnected?"PC Controller conectado · "+(pc.localToolCount||0)+" ferramentas":"Noctan conectado")}catch(e){setStatus(false,"Reconectando…");throw e;}}
-async function saveConfig(){if(!state.config)return;const provider=$("providerSelect").value,model=$("modelSelect").value;state.config={...state.config,provider,effort:$("effortSelect").value,...(provider==="openai"?{openaiModel:model}:{anthropicModel:model,model})};await api("/api/config",{method:"PUT",body:JSON.stringify(state.config)});$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName($("effortSelect").value)}
+async function refreshStatus(){const epoch=state.connectionEpoch;try{const st=await (await api("/api/status")).json();assertConnection(epoch);state.config=st.config;const provider=st.config.provider==="openai"?"openai":"anthropic",model=provider==="openai"?(st.config.openaiModel||"gpt-5.4"):(st.config.anthropicModel||st.config.model||"sonnet"),effort=st.config.effort||"medium";$("providerSelect").value=provider;syncProviderModels();$("modelSelect").value=model;$("effortSelect").value=effort;$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName(effort);const pc=st.discovery?.pcController;setStatus(true,pc?.localConnected?"PC Controller conectado · "+(pc.localToolCount||0)+" ferramentas":"Noctan conectado")}catch(e){assertConnection(epoch);setStatus(false,"Reconectando…");throw e;}}
+async function saveConfig(){if(!state.config)return;const epoch=state.connectionEpoch,provider=$("providerSelect").value,model=$("modelSelect").value;state.config={...state.config,provider,effort:$("effortSelect").value,...(provider==="openai"?{openaiModel:model}:{anthropicModel:model,model})};await api("/api/config",{method:"PUT",body:JSON.stringify(state.config)});assertConnection(epoch);$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName($("effortSelect").value)}
 function fileToDataUrl(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({name:file.name,type:file.type,dataUrl:r.result});r.onerror=()=>reject(r.error);r.readAsDataURL(file)})}
-async function addFiles(files){for(const f of [...files].slice(0,5-state.pending.length)){if(f.size>20000000){addMsg("system",f.name+" é maior que 20 MB");continue}state.pending.push(await fileToDataUrl(f))}renderPending()}
+async function addFiles(files){const epoch=state.connectionEpoch,key=draftKey(),owns=()=>connectionCurrent(epoch)&&draftKey()===key;for(const f of [...files].slice(0,5-state.pending.length)){if(!owns())return;if(f.size>20000000){addMsg("system",f.name+" é maior que 20 MB");continue}let attachment;try{attachment=await fileToDataUrl(f);}catch(error){if(!owns())return;throw error;}if(!owns())return;state.pending.push(attachment)}if(owns())renderPending()}
 function renderPending(){$("attachmentTray").replaceChildren();state.pending.forEach((a,i)=>{const d=document.createElement("div");d.className="att";if(a.type.startsWith("image/")){const img=document.createElement("img");img.src=a.dataUrl;img.onclick=()=>{$("previewImage").src=a.dataUrl;$("previewDialog").showModal()};d.append(img)}else d.textContent=(a.name.split(".").pop()||"FILE").toUpperCase();const x=document.createElement("button");x.className="x";x.textContent="×";x.onclick=e=>{e.stopPropagation();state.pending.splice(i,1);renderPending()};d.append(x);$("attachmentTray").append(d)})}
 function approvalCard(data){const d=document.createElement("div");d.className="approval";d.innerHTML="<b>Permissão solicitada: "+escapeHtml(data.tool)+"</b><pre>"+escapeHtml(JSON.stringify(data.input,null,2))+"</pre><div class=actions></div>";for(const [label,allow,all,bypass] of [["Permitir",true,false,false],["Permitir tudo",true,true,false],["Bypass all permissions",true,true,true],["Negar",false,false,false]]){const b=document.createElement("button");b.textContent=label;if(all)b.className="allowAll";b.onclick=async()=>{await api("/api/approve",{method:"POST",body:JSON.stringify({id:data.id,allow,allowAll:all,bypassAll:bypass})});d.remove()};d.querySelector(".actions").append(b)}$("chat").append(d);$("chat").scrollTop=$("chat").scrollHeight}
 function progress(text){if(!state.progress||!state.progress.isConnected){state.progress=document.createElement("div");state.progress.className="progress";$("chat").append(state.progress)}state.progress.textContent=text;$("runStatus").textContent=text;$("chat").scrollTop=$("chat").scrollHeight}
 function renderTaskList(tasks){let card=$("mobileTaskList");if(card)card.remove();if(!Array.isArray(tasks)||!tasks.length)return;card=document.createElement("div");card.id="mobileTaskList";card.className="mobileTaskList";for(const task of tasks){const status=task.status==="completed"?"done":task.status==="in_progress"?"active":"pending",row=document.createElement("div");row.className="mobileTask "+status;row.textContent=(status==="done"?"✓ ":status==="active"?"◌ ":"○ ")+(status==="active"?(task.activeText||task.text):(task.text||"Tarefa"));card.append(row)}$("chat").append(card);$("chat").scrollTop=$("chat").scrollHeight}
 function parsePacket(packet){let event="",data="";for(const raw of packet.split(String.fromCharCode(10))){const line=raw.trim();if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim()}if(!event)return;let obj={};try{obj=JSON.parse(data||"{}")}catch{}if(event==="agent"){upsertAgent(obj.agent);return}if(event==="tasks"){renderTaskList(obj.tasks);return}if(event==="start"){state.current=obj.sessionId;state.explicitNew=false;state.streaming=true;state.sending=false;state.drafts.delete("new"+(state.newProjectId?":project:"+state.newProjectId:""));state.newProjectId=null;$("stopBtn").classList.remove("hidden");progress("Agente em execução")}else if(event==="commands"||event==="init"){setSlashCommands(obj.commands);renderSlashMenu()}else if(event==="text"){if(!state.assistant)state.assistant=addMsg("assistant","");state.assistant.rawText+=(state.assistant.rawText?String.fromCharCode(10):"")+String(obj.text||"");renderMarkdown(state.assistant,state.assistant.rawText);$("chat").scrollTop=$("chat").scrollHeight}else if(event==="tool")progress("Usando ferramenta: "+obj.name);else if(event==="approval"){approvalCard(obj);progress("Aguardando autorização")}else if(event==="notice")progress(obj.text||"Atualização");else if(event==="error")addMsg("system","Erro: "+(obj.error||"desconhecido"));else if(event==="done"){state.streaming=false;$("stopBtn").classList.add("hidden");state.progress?.remove();state.progress=null;state.assistant=null;$("runStatus").textContent="Aguardando mensagem";loadSessions(true).catch(()=>{})}}
 async function streamRun(body){
+  const epoch=state.connectionEpoch;
   state.streaming=true;
   state.assistant=null;
   progress("Iniciando...");
@@ -257,8 +265,9 @@ async function streamRun(body){
       headers:authHeaders({"content-type":"application/json"}),
       body:JSON.stringify(body)
     });
+    assertConnection(epoch);
     if(!res.ok){
-      const j=await res.json().catch(()=>({}));
+      const j=await res.json().catch(()=>({}));assertConnection(epoch);
       const error=Error(j.error||("Falha ao iniciar ("+res.status+")"));
       error.status=res.status;
       throw error;
@@ -267,6 +276,7 @@ async function streamRun(body){
     let buf="";
     while(true){
       const part=await reader.read();
+      if(!connectionCurrent(epoch)){await reader.cancel().catch(()=>{});assertConnection(epoch);}
       if(part.done)break;
       buf+=dec.decode(part.value,{stream:true}).replace(/\r\n/g,"\n");
       let i;
@@ -276,24 +286,22 @@ async function streamRun(body){
       }
     }
   }finally{
-    state.streaming=false;
-    state.assistant=null;
-    $("stopBtn").classList.add("hidden");
-    if(state.current)loadSessions(true).catch(()=>{});
+    if(connectionCurrent(epoch)){state.streaming=false;state.assistant=null;$("stopBtn").classList.add("hidden");if(state.current)loadSessions(true).catch(()=>{});}
   }
 }
 async function sendFollowUp(prompt,attachments,replyTo,id,scope){
+  const epoch=state.connectionEpoch;
   await api("/api/follow-up",{
     method:"POST",
     body:JSON.stringify({sessionId:id,prompt,attachments,...scope,...(replyTo?{replyTo}:{})})
   });
-  progress("Pensando...");
+  assertConnection(epoch);if(state.current===id)progress("Pensando...");
 }
 async function send(){
   if(state.loading||state.sending||state.streaming&&!state.current)return;
   const prompt=$("prompt").value.trim(),attachments=[...state.pending],reply=state.reply;
   if(!prompt&&!attachments.length)return;
-  const id=state.current,key=draftKey();
+  const id=state.current,key=draftKey(),epoch=state.connectionEpoch;
   const scope=id?{projectId:state.session?.projectId||null,expectedProjectAssignedAt:state.session?.projectAssignedAt||null}:{projectId:state.newProjectId||null};
   const replyTo=reply?.ref;
   if(replyTo&&(replyTo.sessionId!==id||!replyTools.replyMatchesSession(replyTo,state.session))){clearReply();throw Error("A mensagem selecionada não pertence a esta conversa.");}
@@ -308,39 +316,43 @@ async function send(){
       const payload={prompt,sessionId:id||null,provider:state.config?.provider==="openai"?"openai":"anthropic",attachments,...scope,...(replyTo?{replyTo}:{})};
       await streamRun(payload);
     }catch(error){
+      assertConnection(epoch);
       if(error?.status===409&&id&&state.current===id&&/existe execu/i.test(String(error.message||""))){await sendFollowUp(prompt,attachments,replyTo,id,scope);return;}
       throw error;
     }
   }catch(error){
+    assertConnection(epoch);
     optimistic.remove();
     if(draftKey()===key&&!$("prompt").value&&!state.pending.length){$("prompt").value=prompt;state.pending=attachments;state.reply=reply;renderPending();paintReply();}
     else state.drafts.set(key,{text:prompt,pending:attachments,reply});
     throw error;
-  }finally{state.sending=false;}
+  }finally{if(connectionCurrent(epoch))state.sending=false;}
 }
 $("menuBtn").onclick=openSidebar;$("agentsBtn").onclick=openAgents;$("closeAgents").onclick=closeAgents;$("scrim").onclick=closeSidebar;$("sessionSearch").oninput=renderSessions;$("newChat").onclick=()=>{try{beginNewProject(null)}catch(e){projectError(e)}};
 $("mobileProjectsBtn").onclick=()=>projects.showDirectory().catch(projectError);$("mobileMoveBtn").onclick=()=>showMove().catch(projectError);$("mobileMoveCancel").onclick=()=>$("mobileMoveDialog").close();$("mobileReplyClear").onclick=clearReply;
-$("sendBtn").onclick=()=>send().catch(e=>addMsg("system",e.message));$("prompt").addEventListener("input",renderSlashMenu);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send().catch(x=>addMsg("system",x.message))}});
-$("attachBtn").onclick=()=>$("fileInput").click();$("fileInput").onchange=e=>{addFiles(e.target.files).catch(x=>addMsg("system",x.message));e.target.value=""};$("voiceBtn").onclick=()=>{if(window.NoctanNative)window.NoctanNative.startVoice()};window.NoctanVoiceResult=text=>{const p=$("prompt");p.value=(p.value+" "+text).trim();p.focus()};window.NoctanVoiceError=msg=>addMsg("system",msg);
-$("stopBtn").onclick=async()=>{if(!state.current)return;await api("/api/cancel",{method:"POST",body:JSON.stringify({sessionId:state.current})});progress("Parando…")};
+$("sendBtn").onclick=()=>send().catch(projectError);$("prompt").addEventListener("input",renderSlashMenu);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send().catch(projectError)}});
+$("attachBtn").onclick=()=>$("fileInput").click();$("fileInput").onchange=e=>{addFiles(e.target.files).catch(x=>addMsg("system",x.message));e.target.value=""};$("voiceBtn").onclick=()=>{if(window.NoctanNative){voiceScope={epoch:state.connectionEpoch,key:draftKey()};window.NoctanNative.startVoice()}};function ownVoice(){const scope=voiceScope;voiceScope=null;return scope&&connectionCurrent(scope.epoch)&&scope.key===draftKey();}window.NoctanVoiceResult=text=>{if(!ownVoice())return;const p=$("prompt");p.value=(p.value+" "+text).trim();p.focus()};window.NoctanVoiceError=msg=>{if(ownVoice())addMsg("system",msg)};
+$("stopBtn").onclick=async()=>{if(!state.current)return;const epoch=state.connectionEpoch,id=state.current;try{await api("/api/cancel",{method:"POST",body:JSON.stringify({sessionId:id})});if(connectionCurrent(epoch)&&state.current===id)progress("Parando…");}catch(error){if(connectionCurrent(epoch))projectError(error);}};
 $("settingsBtn").onclick=()=>{$("baseInput").value=state.base;$("tokenInput").value=state.token;$("settingsDialog").showModal()};$("closeSettings").onclick=()=>$("settingsDialog").close();$("saveSettings").onclick=()=>{if(state.streaming||state.sending){projectError(Error("Aguarde o envio antes de trocar a conexão."));return;}resetConnection($("baseInput").value.trim().replace(/\/$/,""),$("tokenInput").value.trim());localStorage.setItem("base",state.base);localStorage.setItem("token",state.token);$("settingsDialog").close();boot()};
 $("modelBtn").onclick=()=>$("modelDialog").showModal();$("closeModel").onclick=()=>$("modelDialog").close();$("saveModel").onclick=async()=>{await saveConfig();$("modelDialog").close()};
 $("providerSelect").onchange=syncProviderModels;
 $("closePreview").onclick=()=>$("previewDialog").close();$("previewDialog").onclick=e=>{if(e.target===$("previewDialog"))$("previewDialog").close()};let previewScale=1;function setPreviewScale(next){previewScale=Math.min(5,Math.max(.25,next));$("previewImage").style.transform="scale("+previewScale+")";$("zoomReset").textContent=Math.round(previewScale*100)+"%"}$("zoomOut").onclick=()=>setPreviewScale(previewScale-.25);$("zoomIn").onclick=()=>setPreviewScale(previewScale+.25);$("zoomReset").onclick=()=>setPreviewScale(1);$("previewImage").ondblclick=()=>setPreviewScale(previewScale===1?2:1);
-async function tryDefaultConnection(){if(!DEFAULT_BASE||DEFAULT_BASE===state.base)return false;const previousBase=state.base,previousToken=state.token;resetConnection(DEFAULT_BASE.replace(/\/$/,""),DEFAULT_TOKEN);try{await refreshStatus();localStorage.setItem("base",state.base);localStorage.setItem("token",state.token);return true}catch{resetConnection(previousBase,previousToken);return false}}
+async function tryDefaultConnection(){if(!DEFAULT_BASE||DEFAULT_BASE===state.base)return {connected:false,epoch:state.connectionEpoch};const previousBase=state.base,previousToken=state.token;resetConnection(DEFAULT_BASE.replace(/\/$/,""),DEFAULT_TOKEN);const epoch=state.connectionEpoch;try{await refreshStatus();assertConnection(epoch);rememberConnection();return {connected:true,epoch}}catch(error){if(!connectionCurrent(epoch))throw error;resetConnection(previousBase,previousToken);return {connected:false,epoch:state.connectionEpoch}}}
 // Guarda o pareamento que funcionou: um APK novo da Release (sem pareamento embutido) continua achando o PC.
 function rememberConnection(){if(state.base&&state.token){localStorage.setItem("base",state.base);localStorage.setItem("token",state.token)}}
 if(window.NoctanNative&&window.NoctanNative.getVersion)$("appVersion").textContent="v"+window.NoctanNative.getVersion();
-async function boot(){setStatus(false,"Conectando…");try{await refreshStatus();rememberConnection();await projects.refreshList();await loadSessions(false)}catch(e){if(await tryDefaultConnection()){await projects.refreshList();await loadSessions(false);return}setStatus(false,"PC não encontrado");state.renderSig=null;$("chat").innerHTML='<div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png"><h2>PC não encontrado</h2><p>Puxe para baixo para tentar novamente ou abra ⚙ se o endereço do PC mudou.</p></div>'}}
-async function resyncAfterResume(){if(state.streaming||state.sending)return false;state.assistant=null;setStatus(false,"Procurando o PC…",true);try{await refreshStatus();rememberConnection();await projects.refreshList();await loadSessions(true);return true}catch(e){if(await tryDefaultConnection()){await projects.refreshList();await loadSessions(true);return true}setStatus(false,"PC não encontrado");return false}}
+async function boot(){const epoch=state.connectionEpoch;setStatus(false,"Conectando…");try{await refreshStatus();assertConnection(epoch);rememberConnection();await projects.refreshList();assertConnection(epoch);await loadSessions(false)}catch(e){if(!connectionCurrent(epoch))return;try{const result=await tryDefaultConnection();const fallbackEpoch=result.epoch;assertConnection(fallbackEpoch);if(result.connected){await projects.refreshList();assertConnection(fallbackEpoch);await loadSessions(false);return}}catch{return}setStatus(false,"PC não encontrado");state.renderSig=null;$("chat").innerHTML='<div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png"><h2>PC não encontrado</h2><p>Puxe para baixo para tentar novamente ou abra ⚙ se o endereço do PC mudou.</p></div>'}}
+async function resyncAfterResume(){if(state.streaming||state.sending)return false;const epoch=state.connectionEpoch;state.assistant=null;setStatus(false,"Procurando o PC…",true);try{await refreshStatus();assertConnection(epoch);rememberConnection();await projects.refreshList();assertConnection(epoch);await loadSessions(true);assertConnection(epoch);return true}catch(e){if(!connectionCurrent(epoch))return false;try{const result=await tryDefaultConnection();const fallbackEpoch=result.epoch;assertConnection(fallbackEpoch);if(result.connected){await projects.refreshList();assertConnection(fallbackEpoch);await loadSessions(true);assertConnection(fallbackEpoch);return true}}catch{return false}setStatus(false,"PC não encontrado");return false}}
 let pullStart=0,pullX=0,pullActive=false,pullBusy=false;const pull=$("pullRefresh"),chat=$("chat");
 chat.addEventListener("touchstart",e=>{if(chat.scrollTop<=0&&!pullBusy){pullStart=e.touches[0].clientY;pullX=e.touches[0].clientX;pullActive=true}},{passive:true});
 chat.addEventListener("touchmove",e=>{if(!pullActive)return;const distance=e.touches[0].clientY-pullStart,dx=e.touches[0].clientX-pullX;if(Math.abs(dx)>24&&Math.abs(dx)>1.4*Math.abs(distance)){pullActive=false;pull.classList.remove("show");return;}if(distance>24)pull.classList.add("show");pull.querySelector("span").textContent=distance>78?"Solte para atualizar":"Puxe para atualizar"},{passive:true});
-chat.addEventListener("touchend",async e=>{if(!pullActive)return;const distance=(e.changedTouches[0]?.clientY||pullStart)-pullStart;pullActive=false;if(distance<=78){pull.classList.remove("show");return}pullBusy=true;pull.classList.add("show","loading");pull.querySelector("span").textContent="Procurando o PC…";const connected=await resyncAfterResume();pullBusy=false;pull.classList.remove("loading");pull.querySelector("span").textContent=connected?"PC conectado":"PC não encontrado";setTimeout(()=>pull.classList.remove("show"),850)});
+chat.addEventListener("touchend",async e=>{if(!pullActive)return;const distance=(e.changedTouches[0]?.clientY||pullStart)-pullStart;pullActive=false;if(distance<=78){pull.classList.remove("show");return}const epoch=state.connectionEpoch;pullBusy=true;pull.classList.add("show","loading");pull.querySelector("span").textContent="Procurando o PC…";const connected=await resyncAfterResume();if(!connectionCurrent(epoch))return;pullBusy=false;pull.classList.remove("loading");pull.querySelector("span").textContent=connected?"PC conectado":"PC não encontrado";setTimeout(()=>{if(connectionCurrent(epoch))pull.classList.remove("show")},850)});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")resyncAfterResume()});window.addEventListener("pageshow",()=>resyncAfterResume());window.addEventListener("online",()=>resyncAfterResume());window.NoctanAppResumed=()=>resyncAfterResume();
 window.NoctanHandleBack=()=>{if($("previewDialog").open){$("previewDialog").close();return true}if($("mobileMoveDialog").open){$("mobileMoveDialog").close();return true}if($("mobileProjectEditor").open){$("mobileProjectEditor").close();return true}if(projects.isOpen()){projects.close();return true}if(!$("agentsPanel").classList.contains("hidden")){closeAgents();return true}if($("sidebar").classList.contains("open")){closeSidebar();return true}if($("settingsDialog").open){$("settingsDialog").close();return true}if($("modelDialog").open){$("modelDialog").close();return true}return false};
-boot();let mobileRefresh=0,polling=false;setInterval(async()=>{if(polling)return;polling=true;try{await refreshStatus();if(Date.now()>mobileRefresh){mobileRefresh=Date.now()+15000;await projects.refreshList();contextLabel();}if(projects.isOpen())await projects.refreshBoard();if(!state.streaming&&state.current&&!state.loading&&!state.sending)await loadSessions(true)}catch(e){setStatus(false,"Reconectando…")}finally{polling=false}},1000);
+boot();let mobileRefresh=0,pollingEpoch=null,mobileRefreshEpoch=-1;
+setInterval(async function pollMobile(){const epoch=state.connectionEpoch;if(pollingEpoch===epoch)return;pollingEpoch=epoch;try{await refreshStatus();assertConnection(epoch);if(mobileRefreshEpoch!==epoch||Date.now()>mobileRefresh){mobileRefreshEpoch=epoch;mobileRefresh=Date.now()+15000;await projects.refreshList();assertConnection(epoch);contextLabel();}if(projects.isOpen()){await projects.refreshBoard();assertConnection(epoch);}if(!state.streaming&&state.current&&!state.loading&&!state.sending)await loadSessions(true)}catch(e){if(connectionCurrent(epoch))setStatus(false,"Reconectando…")}finally{if(pollingEpoch===epoch)pollingEpoch=null}},1000);
 </script>
 </body>
 </html>
+
 
