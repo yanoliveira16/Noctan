@@ -85,6 +85,16 @@ export function createProjectStore(path, { fs = { readFile, writeFile, mkdir, re
       const p={...fields,id:uuid(),createdAt:now(),updatedAt:now()};
       data.push(p);return p;
     });},
+    createImported(input){return change(async data=>{
+      if(data.length>=1000)throw new ProjectError(409,"Limite de projetos atingido.");
+      const fields=await projectFields(input,null,{directory});
+      const key=name=>String(name).normalize("NFKC").trim().toLowerCase();
+      // Same serialization queue as manual create/update. Never overwrite
+      // an active or archived project, even if preview had no duplicate.
+      if(data.some(p=>key(p.name)===key(fields.name)))throw new ProjectError(409,"Já existe um projeto com esse nome. Nenhum dado foi alterado.");
+      const p={...fields,id:uuid(),createdAt:now(),updatedAt:now()};
+      data.push(p);return p;
+    });},
     update(id,input){return change(async data=>{
       const index=data.findIndex(p=>p.id===id);if(index<0)throw new ProjectError(404,"Projeto não encontrado.");
       const p=await projectFields(input,data[index],{directory});

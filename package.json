@@ -57,6 +57,7 @@
       "generated-images.mjs",
       "server.mjs",
       "projects.mjs",
+      "project-import.mjs",
       "project-coordinator.mjs",
       "github-pr-status.mjs",
       "public/**/*",
