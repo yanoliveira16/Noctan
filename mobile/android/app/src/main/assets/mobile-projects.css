@@ -1,0 +1,43 @@
+/* Android narrow workspace; scoped to local mobile assets. */
+[hidden]{display:none!important}
+.mobileProjects{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;background:#141414;color:#eee;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);min-height:0}
+.mobileProjectHeader{display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid #303030;flex:0 0 auto}
+.mobileProjectHeader h2{font-size:16px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.mobileProjectHeader button,.projectAction,.projectPrimary,.mobileProjectCard,.projectThreadTitle,.mobileProjectTabs button{min-height:44px;font:inherit;color:inherit;border:1px solid #3b3b3b;border-radius:10px;background:#222;padding:10px 12px;text-align:left;overflow-wrap:anywhere}
+.projectPrimary{background:#cba85f;color:#131009;font-weight:650;border-color:#cba85f;text-align:center}
+.mobileProjectContent{padding:16px;display:flex;flex-direction:column;gap:12px;overflow:auto;flex:1;overscroll-behavior:contain}
+.mobileProjectContent h2{margin:0;font-size:24px}.mobileProjectContent h3{margin:8px 0 0;font-size:16px}.mobileProjectContent p{margin:0;font-size:13px;color:#aeadad;line-height:1.5;overflow-wrap:anywhere}
+.mobileProjectEyebrow{font-size:11px;color:#bfaa80;text-transform:uppercase;letter-spacing:.09em}
+.mobileProjectCard{width:100%;display:flex;flex-direction:column;gap:5px;padding:16px;background:#202020;text-align:left}
+.mobileProjectCard strong{font-size:17px}.mobileProjectCard small{font-size:12px;color:#a4a4a4;font-weight:400;overflow-wrap:anywhere}
+.projectFolderLabel,.projectStatus{font-size:11px;color:#c5b694;line-height:1.4;overflow-wrap:anywhere}
+.mobileProjectActions{display:flex;gap:6px;flex-wrap:wrap}.mobileProjectActions button{flex:1;white-space:nowrap}
+.mobileProjectTabs{display:flex;gap:4px;overflow:auto;flex:0 0 auto;padding-bottom:4px;scrollbar-width:none}
+.mobileProjectTabs button{flex:0 0 auto;font-size:13px;text-align:center;background:transparent;border-color:transparent}
+.mobileProjectTabs button.selected{color:#ead4a0;border-color:#57492f;background:#292418}
+.mobileProjectThread{border:1px solid #3a3a3a;border-radius:12px;background:#1c1c1c;display:flex;flex-direction:column;gap:8px;padding:12px;overflow-wrap:anywhere}
+.projectThreadTitle{border:0;background:none;min-height:40px;padding:4px 0;font-size:14px;font-weight:650}
+.mobileProjectCounts{display:flex;flex-wrap:wrap;gap:6px}.mobileProjectCounts span{border:1px solid #393939;background:#252525;padding:7px 10px;border-radius:18px;font-size:11px}
+.mobileProjectNotice{font-size:12px;padding:10px;border:1px solid #594a35;background:#2b251b;border-radius:8px;color:#e3c484!important}
+.mobileProjectThread label,.mobileProjectEditor label,.mobileProjectProposal label{display:flex;gap:8px;align-items:center;min-height:42px;line-height:1.4;font-size:13px}
+.mobileProjectThread input[type=checkbox],.mobileProjectEditor input[type=checkbox]{width:19px;height:19px;flex:0 0 19px}
+.mobileProjectContent pre{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#111;padding:12px;border-radius:8px;font-size:12px;color:#e4e4e4}
+.mobileProjectProposal{display:flex;flex-direction:column;gap:8px;padding:10px;background:#202020;border-radius:12px}
+.mobileProjectProposal input,.mobileProjectProposal textarea,.mobileProjectEditor input:not([type=checkbox]),.mobileProjectEditor textarea,.mobileMove select{width:100%;min-height:44px;background:#212121;border:1px solid #444;border-radius:8px;padding:10px;font-size:16px;resize:vertical}
+.mobileProjectEditor{max-width:min(94vw,560px);width:100%;max-height:90vh;max-height:min(90dvh,90vh);overflow:auto;background:#202020;border:1px solid #444;padding:18px;border-radius:14px;color:#eee}
+.mobileProjectEditor form{display:flex;flex-direction:column;gap:10px}.mobileProjectEditor label:not(:has(input[type=checkbox])){display:block;min-height:0}.mobileProjectEditor textarea{min-height:68px}
+.mobileProjectContent button:disabled,.mobileProjectEditor button:disabled{opacity:.45;cursor:default}
+.sidebar .mobileProjectEntry{min-height:44px;background:#202020;border:1px solid #3a3a3a;border-radius:8px;color:#e8e1d5;font-weight:600}
+.sidebar .mobileProjectGroup{font-size:11px;color:#b8a582;padding:9px 10px 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobileProjectName{font-size:11px;font-weight:600;color:#d4bf92;overflow:hidden;text-overflow:ellipsis;max-width:46vw;white-space:nowrap}
+.mobileReplyTray{display:flex;align-items:flex-start;gap:8px;border:1px solid #524931;border-radius:9px;margin-bottom:6px;padding:8px 10px;background:#242116;color:#d9c79e;font-size:12px}
+.mobileReplyTray>div{flex:1;min-width:0}.mobileReplyTray span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px}.mobileReplyTray button{border:0;background:transparent;color:#ddd;min-width:35px;min-height:32px}
+.mobileReplyQuote{border-left:2px solid #a88950;background:#171717;color:#ad9e83;padding:8px 10px;border-radius:5px;margin-bottom:8px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.message.mobileReplyable{touch-action:pan-y;transition:transform .1s ease-out}
+.message .mobileReplyButton{display:block;margin:8px 0 0 auto;border:0;border-radius:6px;background:#252525;color:#d4bd89;font-size:11px;min-height:32px;padding:3px 10px}
+.composer{left:12px;right:12px}
+@supports(height:100dvh){.layout,.main{height:100dvh}}
+header{padding-top:max(10px,env(safe-area-inset-top));height:auto;min-height:64px}
+.chat{overscroll-behavior:contain;touch-action:pan-y}
+@media(max-width:370px){.mobileProjectActions{flex-direction:column}.mobileProjectActions button{width:100%}.mobileProjectContent{padding:11px}.mobileProjectHeader{padding:8px}.mobileProjectHeader button{padding:8px}.titleRow h1{max-width:39vw}}
+@media(prefers-reduced-motion:reduce){.message.mobileReplyable,.sidebar{transition:none}}

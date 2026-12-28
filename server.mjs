@@ -9,6 +9,7 @@ import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
 import { createGithubPrStatus } from "./github-pr-status.mjs";
+import {isAuthorizedMobileProjectRequest} from "./mobile-project-access.mjs";
 import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
@@ -1570,7 +1571,7 @@ async function handleProjectBoard(req,res,id,action) {
   }
   if(req.method!=="POST")return json(res,405,{error:"Método inválido."});
   // POST do painel, não do tunnel/handoff genérico.
-  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Abra o projeto no Noctan local."});
+  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin))&&!isAuthorizedMobileProjectRequest(req,PORT))return json(res,403,{error:"Abra o projeto no Noctan local ou no aplicativo móvel autenticado."});
   const body=await readBody(req);
   if(action==="proposals")return json(res,201,await persistProposals(id,coordinatorId(id),body));
   if(action==="coordinator")return await serializeProjectChange(async()=>{
