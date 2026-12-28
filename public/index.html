@@ -274,8 +274,30 @@
           <p>Coloque o Noctan no mesmo workspace dos seus outros agentes. Conecte sua conta pelo OAuth oficial do Agent Relay e confira o workspace e o nome do agente antes de aprovar no navegador.</p>
           <p id="relayDetails" class="hint" aria-live="polite">Aguarde a consulta ao serviço local.</p>
           <p id="relayIdentity" class="connectorNote" hidden></p>
-          <p class="connectorNote">A recepção automática permanece desligada até validar uma mensagem real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
+          <p class="connectorNote">A recepção automática precisa de uma rota autorizada e de um teste real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
           <button id="relayDiagnostic" class="ghost" type="button" hidden>Diagnosticar caixa de entrada (sem ACK)</button><pre id="relayDiagnosticOutput" class="connectorNote" style="white-space:pre-wrap;max-height:220px;overflow:auto" hidden></pre>
+          <fieldset id="relayInboxSettings" class="connectorNote" hidden>
+            <legend>Recepção automática no coordenador</legend>
+            <p id="relayInboxState" aria-live="polite">Não configurado</p>
+            <p>Consulta a caixa a cada 60 segundos enquanto o Noctan estiver aberto. Somente DMs diretas autorizadas, como avisos; nenhuma IA ou resposta automática.</p>
+            <label for="relayInboxProject">Projeto com coordenador existente</label>
+            <select id="relayInboxProject"></select>
+            <label for="relayInboxSender">Nome ou endereço exato do agente remetente</label>
+            <input id="relayInboxSender" type="text" maxlength="128" autocomplete="off">
+            <label for="relayInboxSenderId">ID do remetente no roster do Agent Relay</label>
+            <input id="relayInboxSenderId" type="text" maxlength="512" autocomplete="off">
+            <div id="relayInboxCalibration">
+              <p>Primeira configuração: peça ao agente autorizado para enviar uma DM nova de teste, sem thread, e obtenha os IDs do recibo. Informe só os dados dessa DM; não copie tokens.</p>
+              <label for="relayInboxMessageId">Message ID do teste</label><input id="relayInboxMessageId" type="text" maxlength="512" autocomplete="off">
+              <label for="relayInboxDeliveryId">Delivery ID do teste</label><input id="relayInboxDeliveryId" type="text" maxlength="512" autocomplete="off">
+              <label for="relayInboxMarker">Texto único exato do teste</label><input id="relayInboxMarker" type="text" maxlength="512" autocomplete="off">
+              <label><input id="relayInboxAck" type="checkbox"> Autorizo reconhecer somente esta DM depois de salvar o aviso no coordenador.</label>
+            </div>
+            <label><input id="relayInboxConsent" type="checkbox"> Autorizo receber DMs deste agente neste projeto, como avisos sem execução automática.</label>
+            <div id="relayInboxRoutes" aria-live="polite"></div>
+            <button id="relayInboxConfigure" class="primary" type="button">Verificar e ativar rota</button>
+            <button id="relayInboxDisable" class="ghost" type="button">Desativar todas as rotas</button>
+          </fieldset>
           <a id="relayAuthorization" class="connectorAuthorization" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Continuar autorização no navegador ↗</a>
           <div class="actions connectorActions"><button id="relayRefresh" class="ghost" type="button">Atualizar status</button><button id="relayDisconnect" class="ghost" type="button" hidden>Desconectar</button><button id="relayConnect" class="primary" type="button" disabled>Conectar</button></div>
         </article>
