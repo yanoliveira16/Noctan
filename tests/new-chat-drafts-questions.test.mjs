@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { decideApproval } from "../agent-relay-connector.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -25,7 +26,17 @@ test("AskUserQuestion becomes a clickable question that answers the agent", asyn
   assert.match(server, /toolName === "AskUserQuestion"/);
   assert.match(server, /send\(res, "question", \{ id: qid, questions:/);
   assert.match(server, /updatedInput: \{ \.\.\.input, answers \}/);
-  assert.match(server, /a\.decide\(b\.allow === true, b\.answers\)/);
+  assert.match(server, /await decideApproval\(\{ approvals, active, input: await readBody\(req\)/);
+  const approvals = new Map(), active = new Map([["s1", {}]]);
+  const answers = {"Qual opção?":"Opção 2","Observação":"Texto livre"};
+  let received;
+  approvals.set("question", {sessionId:"s1", decide(allowed, values) { received={allowed, values}; approvals.delete("question"); }});
+  approvals.set("relay", {sessionId:"s1", individual:true, decide() { assert.fail("question must not approve Relay"); }});
+  const out = await decideApproval({approvals, active, input:{id:"question", allow:true, answers}, persistBypass:async () => assert.fail("question enables bypass")});
+  assert.equal(out.status,200);
+  assert.deepEqual(received,{allowed:true,values:answers});
+  assert.equal(approvals.has("question"),false);
+  assert.equal(approvals.has("relay"),true);
   assert.match(app, /type === "question"/);
   assert.match(app, /function askQuestion\(q\)/);
   assert.match(app, /noctanDesktop\?\.notify\?\.\("Noctan está fazendo uma pergunta"/);
