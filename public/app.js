@@ -762,8 +762,16 @@ async function syncIdleCurrentHistory(summary) {
     applySyncedHistory(s, id);
     // Follow a run started by another window/client, using the snapshot already
     // fetched. This is display-only; it never claims pendingPrompt or sends work.
-    if (s.liveActive) followRemoteSession(s, id, epoch);
+    if (s.liveActive) { $("send").disabled=false; $("prompt").disabled=false; followRemoteSession(s, id, epoch); }
   } finally { idleHistoryInFlight = false; }
+}
+let remoteCardId=null;
+function syncRemoteCard(s) {
+  const a=s.pendingApprovals?.[0];
+  if(!a){if(remoteCardId){remoteCardId=null;show($("pending"),false);}return;}
+  if(a.id===remoteCardId)return;
+  remoteCardId=a.id;$("pending").replaceChildren();
+  if(a.kind==="question")askQuestion(a);else approval(a);
 }
 function followRemoteSession(s, id, epoch) {
   state.remoteRunning = true;
@@ -775,6 +783,7 @@ function followRemoteSession(s, id, epoch) {
   if (!liveMeta.active) Object.assign(liveMeta, { active: true, events: [], realStatus: "", startedAt: Date.now() });
   restoreLiveProgress(id);
   renderProgressTasks(s.taskList);
+  syncRemoteCard(s);
   if (!nearBottom) chat.scrollTop = scrollTop;
   const ownsView = () => state.current === id && viewEpoch === epoch && !state.running;
   const poll = async () => {
@@ -794,10 +803,12 @@ function followRemoteSession(s, id, epoch) {
     show($("cancel"), state.remoteRunning);
     if (r.liveActive) {
       syncLiveSnapshot(r);
+      syncRemoteCard(r);
       if (!wasNearBottom) chat.scrollTop = beforeTop;
       setTimeout(poll, 1500);
     } else {
       liveMeta.active = false;
+      syncRemoteCard({});
       endProgress();
       $("runStatus").textContent = r.inFlight ? "Execução interrompida — pronta para retomar" : "Aguardando mensagem";
       if (!wasNearBottom) chat.scrollTop = beforeTop;
@@ -817,6 +828,7 @@ async function loadSession(id) {
   state.editReplayIndex = null; state.resumeInterrupted = false;
   state.current = id;
   state.loadingSession = true;
+  remoteCardId=null;
   draftKey = null; $("prompt").value = ""; state.attachments = []; renderAttachments();
   state.currentProjectId = projectIdFromSession(state.sessions.find(s => s.id === id));
   $("send").disabled = true; $("prompt").disabled = true;
@@ -834,6 +846,7 @@ async function loadSession(id) {
   if (state.current !== id || viewEpoch !== epoch || state.running) return;
   state.currentProjectId = projectIdFromSession(s);
   state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
+  $("prompt").placeholder = "Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)";
   setSlashCommands(s.slashCommands);
   setSessionAgents(s.agents);
   state.provider = state.config.provider === "openai" ? "openai" : "anthropic";
@@ -861,7 +874,11 @@ async function loadSession(id) {
   if (s.inFlight && !state.running) {
     $("runStatus").textContent = "Execução interrompida — pronta para retomar";
   }
-  if (s.pendingPrompt && !state.running) {
+  if (s.pendingPrompt && s.projectRole==="worker" && !state.running) {
+    $("runStatus").textContent = "Proposta do coordenador — autorize no painel Disparar lote";
+    $("prompt").placeholder = "Autorize a proposta no painel Threads do projeto";
+    $("send").disabled=true; $("prompt").disabled=true;
+  } else if (s.pendingPrompt && !state.running) {
     const claim = await request("/api/sessions/" + encodeURIComponent(id) + "/claim-pending", { method: "POST" });
     if (state.current === id && viewEpoch === epoch && !state.running && claim.claimed && claim.prompt) {
       history.replaceState({}, "", "/");
@@ -942,6 +959,8 @@ function newSession(projectId = null) {
   state.current = null;
   state.currentProjectId = projectId || null;
   state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
+  $("prompt").placeholder = "Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)";
+  remoteCardId=null;
   show($("agentsPanel"), false); document.querySelector("main")?.classList.remove("agentsOpen");
   setSessionAgents([]); $("agentDetail").replaceChildren();
   show($("pending"), false);
@@ -1267,7 +1286,7 @@ function recoverInterruptedSessionsAtBoot() {
   });
 }
 async function send() {
-  if (state.loadingSession) return;
+  if (state.loadingSession || $("prompt").disabled) return;
   const sendingEpoch = viewEpoch;
   sendingViews.set(sendingEpoch, (sendingViews.get(sendingEpoch) || 0) + 1);
   historySendVersion += 1;
