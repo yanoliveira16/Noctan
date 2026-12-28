@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { discoverHostedRelay, createHostedInboxTransport, relayArgs, relayToolObject } from "./agent-relay-hosted.mjs";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -125,7 +126,11 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
   const pendingRevocations = [];
   const fetch = safeFetch(fetchImpl);
   const snapshot = () => ({ status, ...(message ? { message } : {}), ...(code ? { code } : {}),
-    ...(status === "connected" ? { tools: [...current.tools.keys()].map(name => ({ name })) } : {}) });
+    ...(status === "connected" ? { tools: [...current.tools.keys()].map(name => ({ name })),
+      identityState: current.hosted?.state || "unverified", pollingActive:false,
+      ...(current.hosted?.state === "verified" ? {agentName:current.hosted.agentName, agentAddress:current.hosted.address,
+        workspaceId:current.hosted.workspaceId, agentId:current.hosted.agentId, inboxAvailable:current.hosted.inboxAvailable,
+        delivery:"polling-only"} : { identityCode:current.hosted?.code || "relay-discovery-unavailable", inboxAvailable:false,delivery:"manual" }) } : {}) });
   const fail = (reason, errorCode = "connector-error") => { status = "error"; message = reason; code = errorCode; capability = null; return snapshot(); };
   function ensure(record) {
     if (current !== record || record.generation !== generation) throw Error("Conexão encerrada.");
@@ -276,6 +281,13 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
     if (cursor) throw Error("Lista de ferramentas excedeu o limite.");
     if (!safeCredentials(record.info, record.tokens) || !safeDiscovery(record.discovery)) throw Error("Conexão sem autorização verificada.");
     record.tools = new Map(all.map(t => [t.name, t]));
+    // OAuth already approved the name; join that exact hosted identity, not a second agent.
+    // Missing schema/capability keeps the connector available for manual tools.
+    record.hosted = await discoverHostedRelay({tools:record.tools,invoke:async req=>{
+      ensure(record);const result=await record.client.callTool(req,undefined,{timeout:15000});ensure(record);return result;
+    }});
+    ensure(record);
+    if (!safeCredentials(record.info, record.tokens) || !safeDiscovery(record.discovery)) throw Error("Conexão sem autorização verificada.");
     record.state = null; record.verifier = null; record.url = null; record.allowBrowser = false;
     capability = randomBytes(32).toString("base64url");
     status = "connected"; message = ""; code = "";
@@ -356,6 +368,33 @@ export function createAgentRelay({ port, store, fetchImpl = globalThis.fetch, no
       return { type: "http", url: localUrl(port, RELAY_PROXY_PATH), headers: { Authorization: "Bearer " + capability } };
     },
     acceptsProxy(auth) { return status === "connected" && !!capability && sameSecret(auth, "Bearer " + capability); },
+    hostedInboxTransport(normalizePage) {
+      const record=current;ensure(record);
+      if(status!=="connected"||record.hosted?.state!=="verified"||!record.hosted.inboxAvailable)
+        throw Error("Identidade do Agent Relay não verificada.");
+      const invoke=async req=>{
+        ensure(record);if(status!=="connected")throw Error("Agent Relay desconectado.");
+        try {
+          const result=await record.client.callTool(req,undefined,{timeout:15000});
+          ensure(record);return result;
+        } catch(error) {
+          if (error instanceof UnauthorizedError || [401,403].includes(error?.status) || [401,403].includes(error?.code)) {
+            if(current===record) fail("Autorização expirada. Conecte novamente.");
+            throw Object.assign(new Error("relay-authorization-expired"),{code:"relay-authorization-expired"});
+          }
+          throw error;
+        }
+      };
+      const identity=()=>current===record&&status==="connected"?record.hosted:null;
+      const verifyOwnedSender=async (sender,binding)=>{
+        if(!identity()||binding.agentId!==record.hosted.agentId) return false;
+        const roster=relayToolObject(await invoke(relayArgs(record.tools,"list_relay_agents",{exact_agent:sender.senderName,status:"all"})));
+        return roster.workspace_id===binding.workspaceId&&roster.truncated===false&&Array.isArray(roster.agents)&&
+          roster.agents.filter(a=>a.is_mine===true&&a.agent_id===sender.senderId&&
+            (a.name===sender.senderName||a.address===sender.senderName)).length===1;
+      };
+      return createHostedInboxTransport({tools:record.tools,invoke,identity,normalizePage,verifyOwnedSender});
+    },
     async proxyServer() {
       const record = current; ensure(record);
       if (status !== "connected") throw Error("Agent Relay desconectado.");
