@@ -810,11 +810,29 @@ function followRemoteSession(s, id, epoch) {
       liveMeta.active = false;
       syncRemoteCard({});
       endProgress();
-      $("runStatus").textContent = r.inFlight ? "Execução interrompida — pronta para retomar" : "Aguardando mensagem";
+      if(r.inFlight)renderInterruptedStatus(r,id,epoch);
+      else $("runStatus").textContent = "Aguardando mensagem";
       if (!wasNearBottom) chat.scrollTop = beforeTop;
     }
   };
   setTimeout(poll, 3000);
+}
+function renderInterruptedStatus(session,id,epoch) {
+  const status=$("runStatus");
+  status.textContent = session.inFlight?.bootRecoveryVersion === 1
+    ? "Execução interrompida — pronta para retomar" : "Execução antiga preservada — não será retomada automaticamente";
+  const button=document.createElement("button");
+  if(session.projectRole==="worker"&&session.pendingPrompt)return;
+  button.type="button";button.className="ghost";button.textContent="Retomar manualmente";
+  button.onclick=async()=>{
+    if(state.current!==id||viewEpoch!==epoch||state.running||state.remoteRunning||state.loadingSession||$("prompt").disabled)return;
+    if(!window.confirm("Retomar esta execução interrompida? O provedor poderá consumir créditos."))return;
+    if(state.current!==id||viewEpoch!==epoch||state.running||state.remoteRunning||state.loadingSession||$("prompt").disabled)return;
+    button.disabled=true;
+    try {await resumeInterruptedRun(session);}
+    catch(error){if(state.current===id&&viewEpoch===epoch){button.disabled=false;note(error.message);}}
+  };
+  status.append(" ",button);
 }
 async function loadSession(id) {
   if (state.running && state.current === id) return;
@@ -871,9 +889,8 @@ async function loadSession(id) {
   }
   state.remoteRunning = false;
   show($("cancel"), false);
-  if (s.inFlight && !state.running) {
-    $("runStatus").textContent = "Execução interrompida — pronta para retomar";
-  }
+  if (s.inFlight && !state.running) renderInterruptedStatus(s,id,epoch);
+  else $("runStatus").textContent="Aguardando mensagem";
   if (s.pendingPrompt && s.projectRole==="worker" && !state.running) {
     $("runStatus").textContent = "Proposta do coordenador — autorize no painel Disparar lote";
     $("prompt").placeholder = "Autorize a proposta no painel Threads do projeto";
@@ -1226,23 +1243,39 @@ function askQuestion(q) {
   if (!document.hasFocus()) window.noctanDesktop?.notify?.("Noctan está fazendo uma pergunta", questions[0]?.question || "");
 }
 async function resumeInterruptedRun(session) {
-  if (!session?.inFlight || state.running) return;
-  state.resumeInterrupted = true;
-  $("runStatus").textContent = "Retomando execução interrompida...";
-  await send();
-}
-async function recoverInterruptedSessionAtBoot(session) {
-  const claim = await request(`/api/sessions/${encodeURIComponent(session.id)}/claim-boot-recovery`, {
-    method: "POST",
-    body: "{}",
-  });
-  if (claim.bootId) state.bootId = claim.bootId;
-  if (!claim.claimed) {
-    // The server's own boot recovery (or another window) already resumed it:
-    // just follow the live run instead of starting a second one.
-    if (claim.liveActive && state.current === session.id && !state.running && !state.remoteRunning) await loadSession(session.id);
-    return;
+  if (!session?.inFlight || state.running || state.remoteRunning || state.current!==session.id) return;
+  // Explicitly confirmed manual recovery uses the saved provider and preserves the draft.
+  try { await recoverInterruptedSessionAtBoot(session,true); }
+  catch(error) {
+    if(state.current===session.id){state.remoteRunning=false;show($("cancel"),false);endProgress();}
+    throw error;
   }
+}
+function requestedResumeCheckpoint(session) {
+  const f=session?.inFlight;if(!f)return null;
+  const startedAt=f.startedAt,lastCheckpointAt=f.lastCheckpointAt||startedAt,
+    resumeCount=f.resumeCount??0,updatedAt=session.updatedAt||lastCheckpointAt;
+  if(typeof startedAt!=="string"||typeof lastCheckpointAt!=="string"||typeof updatedAt!=="string"||
+     !Number.isSafeInteger(resumeCount)||resumeCount<0)return null;
+  return {startedAt,lastCheckpointAt,resumeCount,updatedAt};
+}
+async function recoverInterruptedSessionAtBoot(session,manual=false) {
+  let expected=manual?requestedResumeCheckpoint(session):null;
+  if(!manual) {
+    const claim = await request(`/api/sessions/${encodeURIComponent(session.id)}/claim-boot-recovery`, {
+      method: "POST",
+      body: "{}",
+    });
+    if (claim.bootId) state.bootId = claim.bootId;
+    if (!claim.claimed) {
+      // The server's own boot recovery (or another window) already resumed it:
+      // just follow the live run instead of starting a second one.
+      if (claim.liveActive && state.current === session.id && !state.running && !state.remoteRunning) await loadSession(session.id);
+      return;
+    }
+    expected=claim.resumeCheckpoint;
+  }
+  if(!expected)throw Error("O checkpoint mudou ou não pode ser confirmado. Abra a conversa novamente.");
   if (state.current === session.id) {
     state.remoteRunning = true;
     show($("cancel"), true);
@@ -1253,7 +1286,7 @@ async function recoverInterruptedSessionAtBoot(session) {
   const response = await fetch("/api/run", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, provider: session.provider || "anthropic", prompt: "Retomar execução interrompida", resumeInterrupted: true }),
+    body: JSON.stringify({ sessionId: session.id, provider: session.inFlight?.provider || session.provider, prompt: "Retomar execução interrompida", resumeInterrupted: true, resumeCheckpoint: expected }),
   });
   if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "Falha ao retomar conversa interrompida.");
   const reader=response.body.getReader(), decoder=new TextDecoder();
@@ -1280,7 +1313,7 @@ async function recoverInterruptedSessionAtBoot(session) {
   if (state.current === session.id) { endProgress(); state.remoteRunning = false; await loadSession(session.id); }
 }
 function recoverInterruptedSessionsAtBoot() {
-  const interrupted=state.sessions.filter((session)=>session.inFlight&&!session.liveActive);
+  const interrupted=state.sessions.filter((session)=>session.inFlight?.bootRecoveryVersion===1&&!session.liveActive);
   for(const session of interrupted) recoverInterruptedSessionAtBoot(session).catch((error)=>{
     if(state.current===session.id){state.remoteRunning=false;show($("cancel"),false);note(error.message);}
   });
