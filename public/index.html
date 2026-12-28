@@ -123,7 +123,7 @@
             </div>
             <div class="footerActions">
               <button id="modelBtn" class="footerControl">
-                <span id="modelBtnLabel">Sonnet 5.5</span>
+                <span id="modelBtnLabel">Sonnet (automático)</span>
                 <span id="effortLabel">Médio</span>
               </button>
 
@@ -134,18 +134,23 @@
           </div>
           <section id="modelPopover" class="compactPopover modelPopover" hidden>
                 <small>Modelo &middot; esta sess&atilde;o</small>
-            <button class="choice anthropicModel" data-provider="anthropic" data-model="opus">
-              <span>Opus 5.5</span><b class="check">✓</b>
-            </button>
-            <button class="choice anthropicModel" data-provider="anthropic" data-model="fable">
-              <span>Fable 5.1</span><b class="check">✓</b>
-            </button>
-            <button class="choice anthropicModel" data-provider="anthropic" data-model="sonnet">
-              <span>Sonnet 5.5</span><b class="check">✓</b>
-            </button>
-            <button class="choice anthropicModel" data-provider="anthropic" data-model="haiku">
-              <span>Haiku 5.5</span><b class="check">✓</b>
-            </button>
+            <div id="claudePicker">
+              <small>Modelos oficiais · O acesso depende da sua conta. A disponibilidade não foi verificada.</small>
+              <div class="openaiModels">
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="claude-opus-5-6"><span>Opus 5.6</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="opus"><span>Opus (automático)</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="claude-sonnet-5-6"><span>Sonnet 5.6</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="sonnet"><span>Sonnet (automático)</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="claude-fable-5-2"><span>Fable 5.2</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="fable"><span>Fable (automático)</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="claude-haiku-5-5"><span>Haiku 5.5</span><b class="check">✓</b></button>
+                <button type="button" class="choice anthropicModel" data-provider="anthropic" data-model="haiku"><span>Haiku (automático)</span><b class="check">✓</b></button>
+              </div>
+              <div class="customOpenaiModel">
+                <input id="customClaudeModel" placeholder="ID Claude" maxlength="120" aria-label="ID de modelo Claude" autocomplete="off" />
+                <button type="button" id="chooseCustomClaudeModel">Usar ID</button>
+              </div>
+            </div>
             <div id="openaiCatalog" hidden>
               <div id="openaiModels" class="openaiModels"></div>
               <small id="openaiModelsStatus" role="status">Consultando modelos da sua chave...</small>
