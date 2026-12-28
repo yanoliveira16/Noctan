@@ -9,40 +9,48 @@
   </head>
   <body>
     <div class="layout">
-      <aside class="sidebar">
-        <div class="brand">
-          <div class="logo"><img src="/noctan-mark.png" alt="" /></div>
-          <div><strong>NOCTAN</strong><small>WORKSPACE DE IA</small></div>
+      <aside id="shellSidebar" class="sidebar">
+        <div class="shellNavTop" aria-label="Navegação">
+          <button id="shellSidebarClose" class="shellIconButton" type="button" title="Recolher navegação" aria-label="Recolher navegação"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h16"/></svg></button>
+          <button id="shellHistoryBack" class="shellIconButton" type="button" title="Voltar" aria-label="Voltar" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button id="shellHistoryNext" class="shellIconButton" type="button" title="Avançar" aria-label="Avançar" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+          <div class="brand shellBrand"><div class="logo"><img src="/noctan-mark.png" alt="" /></div><strong>NOCTAN</strong></div>
         </div>
-        <input id="sessionSearch" class="search" placeholder="Procurar" />
-        <button id="new" class="newButton" title="Criar uma conversa sem projeto">+ Novo chat <small>Avulso</small></button>
-        <div class="sideNav">
-          <button id="connectBtn">Conectar tudo</button>
-          <button id="projectBtn" class="projectNavButton" type="button" title="Projetos" aria-label="Projetos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projetos</span></button>
-          <button id="connectorsBtn" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><span aria-hidden="true">↔</span><span class="connectorNavLabel"> Conectores / Plugins</span></button>
-          <button id="settingsBtn">&#9881; Personaliza&ccedil;&atilde;o</button>
-          <button id="updateBtn" type="button" title="Verificar atualiza&ccedil;&otilde;es">&#8635; Atualiza&ccedil;&otilde;es</button>
-        </div>
-        <div class="section">CONVERSAS POR PROJETO</div>
+        <nav class="sideNav shellNav" aria-label="Workspace">
+          <button id="new" class="newButton shellNavRow" title="Criar uma conversa sem projeto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Criar</span></button>
+          <button id="shellSearchBtn" class="shellNavRow" type="button" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><span>Procurar</span></button>
+          <div id="shellSearchWrap" hidden><input id="sessionSearch" class="search" placeholder="Buscar projetos e conversas" aria-label="Buscar projetos e conversas" /></div>
+          <button id="projectBtn" class="projectNavButton shellNavRow" type="button" title="Projetos" aria-label="Projetos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projetos</span></button>
+          <button id="projectLibraryBtn" class="shellNavRow" type="button" title="Anexos do projeto selecionado" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4ZM10 4h4v16h-4ZM16 5l4-1 3 15-4 1Z"/></svg><span>Sua biblioteca</span></button>
+          <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span><small>Indisponível</small></button>
+          <button id="connectorsBtn" class="shellNavRow" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 3 3m3-3-6 6m9 0 3 3M4 20l4-4m-2-2 4 4 9-9a3 3 0 0 0-4-4Z"/></svg><span class="connectorNavLabel">Plugins</span></button>
+          <details class="shellMore"><summary class="shellNavRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m6 0h1m6 0h1"/></svg><span>Mais</span></summary>
+            <button id="connectBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v5m8-5v5M6 7h12v5a6 6 0 0 1-12 0ZM12 18v4"/></svg><span>Conectar tudo</span></button>
+            <button id="settingsBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Personalização</span></button>
+            <button id="updateBtn" class="shellNavRow shellSubRow" type="button" title="Verificar atualizações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2m0 5v-5h5"/></svg><span>Atualizações</span></button>
+          </details>
+        </nav>
+        <div id="shellProjectSection" class="section shellProjectSection">Projetos</div>
         <div id="sessions" class="sessions"></div>
         <div class="sidebarbottom">
-          <button id="sidebarCredits" class="sidebarCredits" type="button" title="Abrir cr&eacute;ditos oficiais da Anthropic">
-            <span class="creditsIcon">&#9684;</span><span>Cr&eacute;ditos</span><strong id="creditBalance">Ver na Anthropic</strong>
+          <button id="sidebarCredits" class="sidebarCredits" type="button" title="Abrir créditos oficiais da Anthropic">
+            <span class="creditsIcon">&#9684;</span><span>Créditos</span><strong id="creditBalance">Ver na Anthropic</strong>
           </button>
           <div id="connection" class="connection">&bull; Verificando API...</div>
         </div>
       </aside>
+      <div id="shellSidebarResize" class="shellResize sidebarResize" role="separator" aria-label="Redimensionar navegação" aria-orientation="vertical" tabindex="0"></div>
       <main>
         <header>
           <div>
             <div class="titleRow">
-              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Mostrar navegação" aria-label="Mostrar navegação" aria-expanded="false" hidden>☰</button>
+              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Recolher navegação" aria-label="Recolher navegação" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h16"/></svg></button>
+              <div class="threadProjectLine"><button id="threadProjectBadge" type="button" class="threadProjectBadge">Sem projeto</button><button id="threadProjectMove" type="button" title="Mover esta conversa" aria-label="Mover esta conversa" hidden>↗</button></div>
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
               <button id="projectBoardToggle" class="ghost" type="button" hidden>Threads do projeto</button>
             <button id="newWindow" class="newWindowButton" title="Abrir outra janela">↗ Nova janela</button>
             </div>
-            <div class="threadProjectLine"><button id="threadProjectBadge" type="button" class="threadProjectBadge">Sem projeto</button><button id="threadProjectMove" type="button" title="Mover esta conversa" aria-label="Mover esta conversa" hidden>↗</button></div>
             <span id="workspaceLabel"
               >Escolha qualquer workspace para começar</span
             >
@@ -53,7 +61,7 @@
               ◔ Uso · <span id="cost">US$ 0,0000</span>
             </button>
             <button id="discoverBtn" class="ghost">↻ Recursos</button>
-            <button id="projectFocusSettings" class="ghost projectFocusButton" type="button" title="Personalização" aria-label="Personalização" hidden>⚙</button>
+            <button id="projectFocusSettings" class="ghost projectFocusButton" type="button" title="Personalização" aria-label="Personalização"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg></button>
           </div>
         </header>
         <aside id="agentsPanel" class="agentsPanel" hidden>
@@ -70,19 +78,20 @@
         </aside>
 
         <aside id="projectBoard" class="projectBoard" aria-label="Painel do projeto" hidden>
+          <div id="projectBoardResize" class="shellResize boardResize" role="separator" aria-label="Redimensionar painel Threads" aria-orientation="vertical" tabindex="0"></div>
           <div class="boardHeader">
             <div class="boardTabs" role="group" aria-label="Seções do projeto">
-              <button id="projectBoardThreadsTab" type="button" class="selected" aria-pressed="true">Threads <span id="projectBoardThreadCount" class="boardCount">0</span></button>
-              <button id="projectBoardContextTab" type="button" aria-pressed="false">Contexto</button>
+              <button id="projectBoardThreadsTab" type="button" class="selected" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4Zm4 5h8m-8 6h8"/></svg><span>Threads</span><span id="projectBoardThreadCount" class="boardCount">0</span></button>
+              <button id="projectBoardContextTab" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4-2 6-1 9 2 3-3 5-4 9-2v15c-4-2-6-1-9 1-3-2-5-3-9-1Zm9 2v14"/></svg><span>Contexto</span></button>
+              <button id="projectBoardAdd" type="button" title="Propor tarefa" aria-label="Propor tarefa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
             </div>
             <div class="boardHeaderActions">
-              <button id="projectBoardAdd" type="button" title="Propor tarefa" aria-label="Propor tarefa">+</button>
-              <button id="projectBoardExpand" type="button" title="Ampliar painel" aria-label="Ampliar painel" aria-pressed="false">↗</button>
-              <button id="projectBoardClose" type="button" title="Recolher painel" aria-label="Recolher painel">›</button>
+              <button id="projectBoardExpand" type="button" title="Ampliar painel" aria-label="Ampliar painel" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
+              <button id="projectBoardClose" type="button" title="Recolher painel" aria-label="Recolher painel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3Zm12 0v16"/></svg></button>
             </div>
           </div>
           <div class="boardIdentity"><span class="boardProjectMark" aria-hidden="true">◈</span><strong id="projectBoardName"></strong></div>
-          <div id="projectBoardSearchRow" class="boardSearchRow"><span aria-hidden="true">⌕</span><input id="projectBoardSearch" class="search" placeholder="Buscar threads..." aria-label="Buscar threads" /></div>
+          <div id="projectBoardSearchRow" class="boardSearchRow"><div class="boardSearchInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><input id="projectBoardSearch" class="search" placeholder="Pesquisar threads" aria-label="Pesquisar threads" /></div><button id="projectBoardFilter" class="shellIconButton" type="button" title="Filtrar tarefas ativas e pendentes" aria-label="Filtrar tarefas ativas e pendentes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg></button></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
           <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
           <div id="projectBoardContent" class="boardContent"></div>
@@ -126,22 +135,11 @@
           <div id="pending" class="pending" hidden></div>
           <div id="attachmentTray" class="attachmentTray" hidden></div>
           <div id="slashMenu" class="slashMenu" hidden></div>
-          <div class="promptShell"><textarea
+          <div class="promptShell"><button id="attachImage" class="iconButton" title="Anexar arquivo" aria-label="Anexar arquivo">+</button><textarea
             id="prompt"
             rows="2"
             placeholder="Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)"
-          ></textarea><button id="send" class="primary sendInside" aria-label="Enviar mensagem" title="Enviar mensagem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
-          <input id="imageInput" type="file" multiple hidden />
-          <div id="liveVoiceBar" class="liveVoiceBar" hidden aria-live="polite">
-          <button type="button" id="voiceCancel" class="voiceCancel" title="Descartar grava&ccedil;&atilde;o" aria-label="Descartar grava&ccedil;&atilde;o"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-            <div id="voiceWave" class="voiceWave" aria-label="Ondas de áudio em tempo real"></div>
-            <span id="voiceTimer" class="voiceTimer">00:00</span>
-            <button type="button" id="voiceFinish" class="voiceFinish" title="Finalizar ditado" aria-label="Finalizar ditado"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
-          </div>
-          <div class="composeFoot">
-            <div class="composerTools">
-              <button id="attachImage" class="iconButton" title="Anexar arquivo" aria-label="Anexar arquivo">+</button>
-              <div class="micControl">
+          ></textarea><div class="micControl">
                 <button id="dictate" class="iconButton micButton" title="Falar e transcrever" aria-label="Falar e transcrever">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11v1a7 7 0 0 1-14 0v-1M12 19v3M8 22h8"/></svg>
                 </button>
@@ -151,7 +149,16 @@
                   <div id="micDevices"><span class="micHint">Carregando...</span></div>
                   <div class="recordToggle"><span>Clique para ouvir até enviar</span></div>
                 </section>
-              </div>
+              </div><button id="send" class="primary sendInside" aria-label="Enviar mensagem" title="Enviar mensagem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
+          <input id="imageInput" type="file" multiple hidden />
+          <div id="liveVoiceBar" class="liveVoiceBar" hidden aria-live="polite">
+          <button type="button" id="voiceCancel" class="voiceCancel" title="Descartar grava&ccedil;&atilde;o" aria-label="Descartar grava&ccedil;&atilde;o"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            <div id="voiceWave" class="voiceWave" aria-label="Ondas de áudio em tempo real"></div>
+            <span id="voiceTimer" class="voiceTimer">00:00</span>
+            <button type="button" id="voiceFinish" class="voiceFinish" title="Finalizar ditado" aria-label="Finalizar ditado"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+          </div>
+          <div class="composeFoot">
+            <div class="composerTools">
               <span id="runStatus">Aguardando mensagem</span>
             </div>
             <div class="footerActions">
