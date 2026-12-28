@@ -258,6 +258,15 @@ function mergeSessions(stored, incoming) {
       agents[agentId] = { ...existingAgent, ...incomingAgent, events: [...uniqueEvents.values()].sort((a,b) => String(a.at||"").localeCompare(String(b.at||""))) };
     }
     merged[id] = {...previous,...current,...mostRecent,messages,agents};
+    // Absence of inFlight in the newest checkpoint means the run ended.
+    // Spreading the old snapshot must not resurrect it on disk. At an equal
+    // timestamp a terminal checkpoint beats an older running copy.
+    const terminal = x => !x.inFlight && ["completed","failed"].includes(x.projectLastRun?.status);
+    const executionSnapshot = previous.updatedAt===current.updatedAt && terminal(previous) && !terminal(current) ? previous : mostRecent;
+    if (executionSnapshot.inFlight) merged[id].inFlight=executionSnapshot.inFlight;
+    else delete merged[id].inFlight;
+    if (executionSnapshot.projectLastRun) merged[id].projectLastRun=executionSnapshot.projectLastRun;
+    if (executionSnapshot.projectResumeAllowed!==undefined) merged[id].projectResumeAllowed=executionSnapshot.projectResumeAllowed;
     if (previous.projectAssignedAt || current.projectAssignedAt) Object.assign(merged[id], mergeProjectMembership(previous,current));
   }
   return merged;
@@ -816,7 +825,8 @@ async function runAgent(req, res) {
   if (!runWorkspace || !(await stat(runWorkspace).then(value=>value.isDirectory(),()=>false)))
     throw new ProjectError(409,"Configure uma pasta de workspace existente no projeto ou nas Configurações.");
   let dispatch = await assertBatchRun(sessions[id],body,runProject,provider,originalPrompt);
-  if(body.resumeInterrupted && isProjectWorker(sessions[id]) && sessions[id].inFlight) {
+  if(body.resumeInterrupted && isProjectWorker(sessions[id])) {
+    if(!sessions[id].inFlight||sessions[id].projectResumeAllowed!==true||!inFlightIsRecent(sessions[id])||lastRunEndedWithBillingError(sessions[id]))throw new ProjectError(409,"Não há execução interrompida autorizada para retomar. Abra a tarefa e envie novas instruções.");
     const saved=sessions[id].projectDispatch;
     if(!saved||saved.provider!==provider||saved.workspace!==runProject.workspace||saved.projectUpdatedAt!==runProject.updatedAt)throw new ProjectError(409,"A autorização ou o projeto mudou; revise a tarefa interrompida.");
     dispatch=saved;
@@ -862,6 +872,10 @@ async function runAgent(req, res) {
     s.projectResumeAllowed = dispatch.resumeOnRestart;
     s.projectLastRun = {status:"running",startedAt:s.inFlight?.startedAt || new Date().toISOString()};
     s.projectDispatchError = null;
+  } else if (isProjectWorker(s)) {
+    // A new manual message is not the previous batch authorization.
+    s.projectResumeAllowed = false;
+    s.projectLastRun = {status:"running",startedAt:new Date().toISOString()};
   }
   s.pendingPrompt = null;
   const replayingEdit = editReplayIndex !== null && s.messages?.[editReplayIndex]?.role === "user";
