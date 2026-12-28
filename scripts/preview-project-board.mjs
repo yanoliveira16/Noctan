@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 const publicDir=fileURLToPath(new URL("../public/",import.meta.url));
 const files=new Map([["/projects.js","text/javascript"],["/style.css","text/css"],["/noctan-mark.png","image/png"]]);
-const mock=`
+const mock=String.raw`
 import {createProjectsView} from "/projects.js";
 const project={id:"pg",name:"Primal Gods · EXEMPLO",workspace:"D:/PrimalGods",effectiveWorkspace:"D:/PrimalGods",workspaceConnected:true,repo:"exemplo/primal-gods",shareThreadContext:true,instructions:"Preservar visuais, revisar antes de juntar.",context:"Ultrapassar 60 FPS no Ultra. Projeto local — somente dados fictícios."};
 const model={provider:"openai",model:"modelo-de-teste",effort:"low"};
