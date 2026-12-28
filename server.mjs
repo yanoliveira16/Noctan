@@ -191,12 +191,21 @@ function isNoisyAgentCrashMessage(message) {
     /Segmentation fault at address/.test(text)
   );
 }
+// Rendered errors and stream metadata can contain echoed credentials from a
+// provider or tool. Mask known configured values as well as common formats.
+// This is defense in depth, not a filesystem/network sandbox or absolute DLP.
+function sensitiveText(value, known = [process.env.OPENAI_API_KEY,process.env.ANTHROPIC_API_KEY,process.env.NOCTAN_TUNNEL_RUNTIME_KEY,anthropicMainKey,anthropicBackupKey]) {
+  let text=String(value??"");
+  for(const secret of known) if(typeof secret==="string"&&secret.length>=8)text=text.split(secret).join("[REDACTED]");
+  return text.replace(/\b(?:sk-ant-|sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_\-]{8,}/gi,"[REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+\/\-]{8,}/gi,"Bearer [REDACTED]");
+}
 function shortAgentError(error) {
   const raw = String(error?.message || error || "");
   if (/Claude Code process exited with code 3|Bun has crashed|Segmentation fault at address/.test(raw)) {
     return "O processo do agente caiu inesperadamente. O Noctan preservou a conversa e pode continuar sem exibir o dump técnico.";
   }
-  return raw.slice(0, 1000);
+  return sensitiveText(raw).slice(0, 1000);
 }
 // A streaming assistant reply is checkpointed many times under the same `at`
 // while its text grows. Two copies with the same role+timestamp are the same
@@ -553,7 +562,7 @@ function redact(obj) {
     JSON.stringify(obj, (k, v) =>
       /api.?key|token|secret|password|authorization/i.test(k)
         ? "[REDACTED]"
-        : v,
+        : typeof v==="string" ? sensitiveText(v) : v,
     ),
   );
 }
@@ -752,10 +761,10 @@ function bootRecoveryEligible(session) {
 }
 function send(res, type, data) {
   if (!res.writableEnded)
-    res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(`event: ${type}\ndata: ${JSON.stringify(data,(_key,value)=>typeof value==="string"?sensitiveText(value):value)}\n\n`);
 }
 function respondError(res, e) {
-  json(res, 500, { error: String(e?.message || e) });
+  json(res, 500, { error: sensitiveText(e?.message || e) });
 }
 let transcriberPromise = null;
 async function getTranscriber() {
@@ -945,7 +954,7 @@ async function runAgent(req, res) {
     if (agentTargetId) return;
     const running = active.get(id);
     const segmentStart = Number(running?.segmentStart || 0);
-    const text = finalText.slice(segmentStart).trim();
+    const text = sensitiveText(finalText.slice(segmentStart)).trim();
     if (!text) return;
     if (!assistantRecord) {
       assistantRecord = { role: "assistant", text, costUsd: spent, provider, at: new Date().toISOString() };
@@ -1022,6 +1031,9 @@ async function runAgent(req, res) {
       cwd: runWorkspace,
       model: dispatch?.model || config.model,
       effort: dispatch?.effort || config.effort,
+      // The SDK child process must use the selected key captured by this run,
+      // even if an unrelated chat swaps the global backup key meanwhile.
+      ...(dispatch ? {env:{...process.env,ANTHROPIC_API_KEY:providerKey}} : {}),
       settingSources: config.settingSources,
       systemPrompt: {
         type: "preset",
@@ -1271,7 +1283,7 @@ async function runAgent(req, res) {
           missingSessionResult = m.result;
           continue;
         }
-        projectOutcomeError=m.is_error?String(m.result||"Execução encerrada com erro").slice(0,3000):null;
+        projectOutcomeError=m.is_error?sensitiveText(m.result||"Execução encerrada com erro").slice(0,3000):null;
         spent = Number(m.total_cost_usd || 0);
         send(res, "result", {
           subtype: m.subtype,
@@ -1439,7 +1451,7 @@ async function launchProjectTask(session,authorization) {
       await syncProjectSessions();
       const s=sessions[id];
       if(s?.pendingPrompt&&s.projectDispatch?.token===authorization.token){
-        s.projectDispatchError=String(e.message||"Falha ao iniciar.").slice(0,300);
+        s.projectDispatchError=sensitiveText(e.message||"Falha ao iniciar.").slice(0,300);
         s.updatedAt=new Date().toISOString();await saveJson(SESSIONS,sessions);
       }
     }).catch(()=>{});
@@ -2134,7 +2146,7 @@ async function resumeSessionForThisBoot(session) {
       if (done) break;
     }
   } catch (error) {
-    console.error(`Noctan: falha retomando ${session.id}:`, error?.message || error);
+    console.error(`Noctan: falha retomando ${session.id}:`, sensitiveText(error?.message || error));
     if(isProjectWorker(session)) {
       await syncProjectSessions();
       const saved=sessions[session.id];
