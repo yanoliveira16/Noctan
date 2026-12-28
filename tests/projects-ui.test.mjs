@@ -1,0 +1,200 @@
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createProjectsView, groupProjectSessions, draftKeyForProject, projectRunFields, projectIdFromSession } from "../public/projects.js";
+
+const projects = [
+  {id:"pg",name:"Primal Gods",description:"Mapas e campanha",workspace:"C:\\PrimalGods",repo:"yan/primal-gods",workspaceConnected:true,effectiveWorkspaceConnected:true,shareThreadContext:true},
+  {id:"pi",name:"Pirates",description:"Frotas",effectiveWorkspace:"C:\\main",effectiveWorkspaceConnected:true,shareThreadContext:false},
+  {id:"mh",name:"Machine Hunters",archived:true,workspace:"C:\\Machine"},
+];
+const initialSessions = [
+  {id:"a",title:"Otimizar Ultra",projectId:"pg",updatedAt:"2026-12-27T00:01:00Z"},
+  {id:"b",title:"Mapa naval",projectId:"pi",updatedAt:"2026-12-27T00:02:00Z"},
+  {id:"c",title:"Avulsa antiga",updatedAt:"2026-12-27T00:03:00Z"},
+  {id:"d",title:"Histórico arquivado",projectId:"mh",updatedAt:"2026-12-27T00:04:00Z"},
+  {id:"busy",title:"Rodando",projectId:"pg",liveActive:true,updatedAt:"2026-12-27T00:05:00Z"},
+];
+function fixture({list=projects, ss=initialSessions, confirm=true, customRequest}={}) {
+  class El {
+    constructor(tag,id) { this.tag=tag; this.id=id; this._text=""; this.children=[]; this.attributes={}; this.hidden = false; this.disabled=false; this.value=""; this.checked=false; this.className="";
+      this.classList={toggle:(name,on)=>{let set=new Set(this.className.split(" ").filter(Boolean));if(on===undefined)on=!set.has(name);on?set.add(name):set.delete(name);this.className=[...set].join(" ");return on;},add:name=>this.classList.toggle(name,true),remove:name=>this.classList.toggle(name,false)};
+    }
+    set textContent(v){this._text=String(v);this.children=[];} get textContent(){return this._text+this.children.map(c=>c.textContent).join(" ");}
+    append(...children){this.children.push(...children);}
+    replaceChildren(...children){this.children=children;this._text="";}
+    setAttribute(k,v){this.attributes[k]=String(v);}
+    removeAttribute(k){delete this.attributes[k];}
+    focus(){doc.activeElement=this;}
+  }
+  const elements=new Map(),listeners=new Map(),main=new El("main");
+  const doc={createElement:tag=>new El(tag),querySelector:()=>main,getElementById:id=>{if(!elements.has(id)){const el=new El("div",id);if(["projectMoveModal","projectEditor","projectsPage"].includes(id))el.hidden=true;elements.set(id,el);}return elements.get(id);},addEventListener:(k,v)=>listeners.set(k,v)};
+  const calls=[],opened=[],started=[],deleted=[],assigned=[],confirmations=[];
+  let items=list.map(x=>({...x})), sessions=ss.map(x=>({...x})), current=null, pid=null;
+  const $=id=>doc.getElementById(id);
+  const request=async(url,opts={})=>{
+    const method=opts.method||"GET",body=opts.body?JSON.parse(opts.body):undefined;
+    calls.push({url,method,body});
+    if(customRequest){const result=await customRequest(url,method,body);if(result!==undefined)return result;}
+    if(url==="/api/projects"&&method==="GET") return items;
+    if(url==="/api/projects"&&method==="POST"){const item={id:"new-project",...body};items.push(item);return item;}
+    if(url.startsWith("/api/projects/")){const id=decodeURIComponent(url.split("/").at(-1));const p=items.find(p=>p.id===id);if(!p)throw Error("Projeto não encontrado");if(method==="PATCH")Object.assign(p,body);return p;}
+    if(url.endsWith("/project")){const id=decodeURIComponent(url.split("/")[3]);const s=sessions.find(s=>s.id===id);if(!s||s.liveActive)throw Error("Conversa ativa");s.projectId=body.projectId;return {ok:true,sessionId:id,projectId:s.projectId};}
+    throw Error("unexpected "+method+" "+url);
+  };
+  const view=createProjectsView({doc,request,sessions:()=>sessions,currentSession:()=>current,currentProjectId:()=>pid,globalWorkspace:()=>"C:\\geral",openSession:id=>{opened.push(id);current=id;pid=projectIdFromSession(sessions.find(s=>s.id===id));},startSession:id=>{started.push(id);pid=id;current=null;},deleteSession:(id,title)=>deleted.push([id,title]),isBusy:()=>false,assigned:async(id,projectId)=>{assigned.push([id,projectId]);sessions.find(s=>s.id===id).projectId=projectId;if(current===id)pid=projectId;},confirmAction:msg=>{confirmations.push(msg);return confirm;}});
+  function find(el,pred){ if(pred(el)) return el; for(const c of el.children){const f=find(c,pred);if(f)return f;} }
+  return {view,$,calls,opened,started,deleted,assigned,confirmations,main,doc,listeners,find,select:(id,projectId)=>{current=id;pid=projectId;view.render();}};
+}
+test("agrupa sessões antigas e indisponíveis sem reassociação automática",()=>{
+  const groups=groupProjectSessions(projects,[...initialSessions,{id:"x",title:"Outro histórico",projectId:"unknown"}]);
+  assert.deepEqual(groups.find(g=>g.project===null).sessions.map(s=>s.id),["c"]);
+  assert.deepEqual(groups.find(g=>g.project?.id==="pg").sessions.map(s=>s.id),["busy","a"]);
+  assert.equal(groups.find(g=>g.project?.id==="unknown").project.unavailable,true);
+  assert.equal(groups.at(-1).project.archived,true);
+  assert.equal(groupProjectSessions(projects,initialSessions,"Pirates").find(g=>g.project?.id==="pi").sessions.length,1);
+  assert.equal(groupProjectSessions(projects,initialSessions,"Pirates").find(g=>g.project?.id==="pg").sessions.length,0);
+});
+test("página, cards, projeto selecionado, controle de pasta e nova thread",async()=>{
+  const f=fixture();await f.view.openDirectory();
+  assert.equal(f.main.classList.toggle("projectsOpen",true),true);
+  const page=f.$("projectContent");
+  assert.match(page.textContent,/Primal Gods/);assert.match(page.textContent,/Pirates/);assert.match(page.textContent,/Machine Hunters/);assert.match(page.textContent,/Sem projeto/);
+  await f.view.openProject("pg");
+  assert.match(page.textContent,/Otimizar Ultra/);assert.doesNotMatch(page.textContent,/Mapa naval/);
+  assert.match(page.textContent,/Pasta própria conectada/);assert.match(page.textContent,/yan\/primal-gods/);assert.match(page.textContent,/6.500 caracteres/);
+  f.find(page,x=>x.tag==="button"&&x.textContent==="+ Nova conversa").onclick();
+  assert.deepEqual(f.started,["pg"]);assert.equal(f.$("projectsPage").hidden,true);
+  f.select(null,"pg");assert.equal(f.$("threadProjectBadge").textContent,"Primal Gods");
+  assert.match(f.$("workspaceLabel").textContent,/C:\\PrimalGods/);
+  await f.view.openProject("pi");assert.match(page.textContent,/encaminhamento automático/);assert.match(page.textContent,/PASTA HERDADA/);
+  assert.ok(f.find(page,x=>x.tag==="button"&&x.textContent==="Conectar pasta"));
+  f.find(page,x=>x.className.includes("projectThreadOpen")).onclick();
+  assert.deepEqual(f.opened,["b"]);
+  await f.view.openProject(null);assert.match(page.textContent,/Avulsa antiga/);assert.doesNotMatch(page.textContent,/Otimizar Ultra/);
+});
+test("criar/editar projeto envia só os campos explícitos; arquivo conserva histórico",async()=>{
+  const f=fixture();await f.view.openDirectory();
+  f.view.showEditor();
+  f.$("projectField_name").value="Novo";
+  f.$("projectField_workspace").value="C:\\Novo";
+  f.$("projectField_repo").value="yan/novo";
+  f.$("projectField_instructions").value="Regras";
+  f.$("projectField_context").value="Decisões";
+  f.$("projectField_shareThreadContext").checked=true;
+  await f.$("projectEditorForm").onsubmit({preventDefault(){}});
+  assert.equal(f.$("projectEditor").hidden,true);
+  assert.deepEqual(f.calls.find(c=>c.method==="POST"&&c.url==="/api/projects").body,{name:"Novo",description:"",workspace:"C:\\Novo",repo:"yan/novo",instructions:"Regras",context:"Decisões",shareThreadContext:true});
+  assert.match(f.$("projectContent").textContent,/Novo/);
+  f.view.showEditor(f.view.find("new-project"));f.$("projectField_description").value="Descrição revisada";
+  await f.$("projectEditorForm").onsubmit({preventDefault(){}});
+  assert.equal(f.calls.find(c=>c.method==="PATCH"&&c.url.endsWith("new-project")).body.description,"Descrição revisada");
+  await f.find(f.$("projectContent"),e=>e.tag==="button"&&e.textContent==="Arquivar projeto").onclick();
+  assert.equal(f.view.find("new-project").archived,true);
+  assert.ok(f.calls.some(c=>c.method==="PATCH"&&c.body.archived===true));
+  assert.equal(f.calls.some(c=>c.method==="DELETE"),false);
+});
+test("mover chat exige confirmação, autoritativo e sem execução ativa",async()=>{
+  const f=fixture();await f.view.openDirectory();f.select("a","pg");
+  f.view.showMove("busy");assert.equal(f.$("projectMoveModal").hidden,true);
+  f.view.showMove("a");assert.equal(f.$("projectMoveTarget").value,"pg");
+  f.$("projectMoveTarget").value="pi";
+  await f.$("projectMoveForm").onsubmit({preventDefault(){}});
+  assert.equal(f.confirmations.length,1);assert.match(f.confirmations[0],/histórico visível/);
+  assert.deepEqual(f.assigned,[["a","pi"]]);assert.equal(f.$("threadProjectBadge").textContent,"Pirates");
+  assert.equal(f.$("projectMoveModal").hidden,true);
+  f.view.showMove("a");f.$("projectMoveTarget").value="";
+  await f.$("projectMoveForm").onsubmit({preventDefault(){}});
+  assert.deepEqual(f.assigned,[["a","pi"],["a",null]]);
+  const declined=fixture({confirm:false});await declined.view.openDirectory();
+  declined.view.showMove("a");declined.$("projectMoveTarget").value="pi";
+  await declined.$("projectMoveForm").onsubmit({preventDefault(){}});
+  assert.equal(declined.calls.some(c=>c.url.endsWith("/project")),false);
+});
+test("erro do servidor, arquivado, projeto ausente e sem chave não trocam destino",async()=>{
+  const f=fixture({customRequest:(url,method)=>method==="POST"&&url.endsWith("/project")?Promise.reject(Error("Conversa ativa")):undefined});
+  await f.view.openDirectory();
+  f.view.showMove("a");f.$("projectMoveTarget").value="mh";await f.$("projectMoveForm").onsubmit({preventDefault(){}});
+  assert.match(f.$("projectMoveError").textContent,/projeto ativo/);
+  f.$("projectMoveTarget").value="pi";await f.$("projectMoveForm").onsubmit({preventDefault(){}});
+  assert.equal(f.assigned.length,0);assert.match(f.$("projectMoveError").textContent,/Conversa ativa/);
+  f.view.newThread("missing");f.view.newThread("mh");assert.equal(f.started.length,0);
+  f.select("a","missing");assert.match(f.$("workspaceLabel").textContent,/não confirmado/);
+  const broken=fixture({customRequest:url=>url==="/api/projects"?Promise.reject(Error("offline")):undefined});
+  await broken.view.openDirectory();assert.match(broken.$("projectContent").textContent,/conversas continuam/);
+  assert.match(broken.$("sessions").textContent,/Avulsa antiga/);
+});
+test("origem de dados textual, sem HTML e sem interpolar ID no código",async()=>{
+  const f=fixture({list:[{id:"html",name:"<img onerror=bad>",description:"<script>bad()</script>",workspace:"C:\\x"}],ss:[{id:"s",title:"<svg>",projectId:"html"}]});
+  await f.view.openDirectory();
+  assert.match(f.$("projectContent").textContent,/<img onerror=bad>/);
+  await f.view.openProject("html");assert.match(f.$("projectContent").textContent,/<svg>/);
+  assert.equal(f.$("projectContent").innerHTML,undefined);
+});
+test("rascunhos vinculados e payload nunca reatribuem sessões existentes",()=>{
+  assert.equal(draftKeyForProject(null),"new");
+  assert.notEqual(draftKeyForProject("pg"),draftKeyForProject("pi"));
+  assert.deepEqual(projectRunFields("s","pi"),{});
+  assert.deepEqual(projectRunFields(null,"pg"),{projectId:"pg"});
+  assert.deepEqual(projectRunFields(null,null),{projectId:null});
+});
+const realApp = (await readFile(new URL("../public/app.js",import.meta.url),"utf8")).replace(/\r\n/g,"\n");
+function sourceSection(source, start, end){const a=source.indexOf(start),b=source.indexOf(end,a+1);assert.ok(a>=0&&b>a);return source.slice(a,b);}
+test("funções reais saveDraft/restoreDraft isolam texto e anexo por projeto e sessão",()=>{
+  const snippet=sourceSection(realApp,"const promptDrafts =", "function detachRun()");
+  const storage=new Map(),prompt={value:""},state={attachments:[]};
+  const draft=new Function("localStorage","state","$","renderAttachments",snippet+"\nreturn { saveDraft, restoreDraft };")({getItem:key=>storage.get(key),setItem:(key,val)=>storage.set(key,val)},state,()=>prompt,()=>{});
+  draft.restoreDraft(draftKeyForProject("pg"));prompt.value="segredo do rascunho pg";state.attachments=[{name:"a.png"}];draft.saveDraft();
+  draft.restoreDraft(draftKeyForProject("pi"));assert.equal(prompt.value,"");assert.deepEqual(state.attachments,[]);
+  prompt.value="pi";state.attachments=[{name:"b.txt"}];draft.saveDraft();
+  draft.restoreDraft(draftKeyForProject(null));assert.equal(prompt.value,"");assert.deepEqual(state.attachments,[]);
+  draft.restoreDraft(draftKeyForProject("pg"));assert.equal(prompt.value,"segredo do rascunho pg");assert.equal(state.attachments[0].name,"a.png");
+  draft.restoreDraft("session1");assert.deepEqual(state.attachments,[]);
+  assert.doesNotMatch(storage.get("noctan.drafts"),/a.png|b.txt/);
+});
+test("entrada real send inclui projectId somente antes do primeiro turno; troca de tela cancela envio pendente",async()=>{
+  const runSource=sourceSection(realApp,"async function send() {","\nfunction lines(id)");
+  for(const [target,project,switched] of [[null,"pg",false],["s","pi",false],[null,null,false],[null,"pg",true]]){
+    const els=new Map(),calls=[],state={current:target,currentProjectId:project,running:false,remoteRunning:false,loadingSession:false,resumeInterrupted:false,editReplayIndex:null,attachments:[],provider:"anthropic",liveRuns:new Map()};
+    const $=id=>{if(!els.has(id))els.set(id,{value:id==="prompt"?"Teste":"",replaceChildren(){},textContent:""});return els.get(id);};
+    const fakeFetch=async(url,opts)=>{
+      calls.push([url,JSON.parse(opts.body)]);
+      const packet="event: start\ndata: "+JSON.stringify({sessionId:target||"created"})+"\n\n";
+      let done=false;return {ok:true,body:{getReader:()=>({read:async()=>done?{done:true}:(done=true,{done:false,value:new TextEncoder().encode(packet)})})}};
+    };
+    const stubs={
+      state,$,projectRunFields,fetch:fakeFetch,request:async()=>({liveActive:false}),setRunning:x=>state.running=x,
+      stopDictationForSend:()=>Promise.resolve(),resetPromptNavigation(){},saveDraft(){},renderAttachments(){},
+      message:()=>({remove(){}}),ensureLiveRunMeta:()=>null,beginProgress(){},updateProgress(){},pollLiveSnapshot(){},
+      refresh:async()=>{},loadSession:async()=>{},endProgress(){},show(){},addProgressEvent(){},keepProgressLast(){},
+    };
+    const create=new Function(...Object.keys(stubs),"let viewEpoch=0,historySendVersion=0,sendingViews=new Map(),sentPrompts=[],assistantSegmentEpoch=0,progressStarted=0,draftKey='new',promptDrafts={},attachmentDrafts=new Map(),runAbort=null;\n"+runSource+"\nreturn {send, switchView:()=>viewEpoch++};");
+    const actual=create(...Object.values(stubs));
+    const pending=actual.send();if(switched)actual.switchView();await pending;
+    if(switched){assert.equal(calls.length,0);continue;}
+    assert.equal(calls.length,1);assert.equal(calls[0][0],"/api/run");
+    if(target)assert.equal(Object.hasOwn(calls[0][1],"projectId"),false);else assert.equal(calls[0][1].projectId,project);
+    assert.equal(calls[0][1].sessionId,target);
+  }
+});
+
+test("entrada real HTML/JS/CSS tem IDs únicos e integração preservada em LF e CRLF",async()=>{
+  const html=await readFile(new URL("../public/index.html",import.meta.url),"utf8");
+  const module=await readFile(new URL("../public/projects.js",import.meta.url),"utf8");
+  const style=await readFile(new URL("../public/style.css",import.meta.url),"utf8");
+  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
+  assert.equal(ids.length,new Set(ids).size);
+  for(const [_,id] of module.matchAll(/\$\("([^"]+)"\)/g)) assert.ok(ids.includes(id),"ID ausente: "+id);
+  for(const key of ["name","description","workspace","repo","instructions","context","shareThreadContext"]) assert.ok(ids.includes("projectField_"+key));
+  assert.match(style,/main\.projectsOpen\s*\{/);
+  assert.match(style,/#projectBtn\s*\{/);
+  for(const source of [realApp,realApp.replace(/\n/g,"\r\n")]) {
+    const normalized=source.replace(/\r\n/g,"\n");
+    const send=sourceSection(normalized,"async function send() {","\nfunction lines(id)");
+    assert.ok(send.includes("...projectRunFields(targetSessionId, targetProjectId)"));
+    assert.ok(normalized.includes("projectView.showChat();"));
+    assert.ok(normalized.includes('class="biglogo"') || normalized.includes("draftKeyForProject"));
+  }
+  assert.match(html,/id="connectorsBtn"/); assert.match(html,/id="claudePicker"/); assert.match(html,/id="openaiCatalog"/);
+});
