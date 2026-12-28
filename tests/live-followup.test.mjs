@@ -42,10 +42,12 @@ test("unexpected exit is checkpointed and resumed without duplicating user promp
 });
 
 test("new chat works during a run and leaves it running in background", () => {
-  const block = app.slice(app.indexOf("function newSession()"), app.indexOf("let assistantSegmentEpoch"));
+  const start = app.indexOf("function newSession(");
+  assert.ok(start >= 0);
+  const block = app.slice(start, app.indexOf("let assistantSegmentEpoch", start));
   assert.doesNotMatch(block, /if \(state\.running\) return/);
   assert.match(block, /detachRun\(\)/);
-  assert.doesNotMatch(app.slice(app.indexOf("function detachRun()"), app.indexOf("function newSession()")), /runAbort\?\.abort/);
+  assert.doesNotMatch(app.slice(app.indexOf("function detachRun()"), app.indexOf("function newSession(")), /runAbort\?\.abort/);
   assert.match(app, /if \(s\.liveActive\)/);
 });
 
@@ -79,7 +81,9 @@ test("background active session appends only unrendered persisted messages", asy
 });
 
 test("new chat is independent from the current conversation session", () => {
-  const block = app.slice(app.indexOf("function newSession()"), app.indexOf("let assistantSegmentEpoch"));
+  const start = app.indexOf("function newSession(");
+  assert.ok(start >= 0);
+  const block = app.slice(start, app.indexOf("let assistantSegmentEpoch", start));
   assert.match(block, /state\.current = null/);
   assert.match(block, /state\.remoteRunning = false/);
   assert.match(block, /state\.resumeInterrupted = false/);
@@ -89,13 +93,20 @@ test("new chat is independent from the current conversation session", () => {
 
 test("send preflights liveActive and converts run races into follow-up for the captured session", () => {
   assert.match(app, /const targetSessionId = state\.current/);
-  assert.match(app, /request\("\/api\/sessions\/" \+ targetSessionId\)/);
+  assert.match(app, /request\("\/api\/sessions\/" \+ encodeURIComponent\(targetSessionId\)\)/);
+  assert.match(app, /if \(viewEpoch !== sendingEpoch \|\| state.current !== targetSessionId\) return/);
   assert.match(app, /response\.status === 409 && targetSessionId/);
   assert.match(app, /sessionId: targetSessionId/);
 });
 
 test("switching conversations isolates rendering by session while preserving the live stream", () => {
-  assert.match(app, /const ownsView = \(\) => Boolean\(streamSessionId && state\.current === streamSessionId\)/);
+  const predicate = app.match(/const ownsView = \(\) => streamSessionId \?[^;]+;/)?.[0];
+  assert.ok(predicate);
+  const owns = new Function("streamSessionId", "state", "viewEpoch", "sendViewEpoch", predicate + "\nreturn ownsView();");
+  assert.equal(owns("A", {current:"A"}, 2, 1), true);
+  assert.equal(owns("A", {current:"B"}, 2, 1), false);
+  assert.equal(owns(null, {current:null}, 1, 1), true);
+  assert.equal(owns(null, {current:null}, 2, 1), false);
   assert.match(app, /if \(!ownsView\(\)\) continue/);
   assert.match(app, /recordLiveRunEvent\(streamSessionId/);
   assert.match(app, /restoreLiveProgress\(id\)/);
@@ -126,7 +137,7 @@ test("conversation switching preserves the same live stream and elapsed progress
   assert.match(app, /liveRuns: new Map\(\)/);
   assert.match(app, /function ensureLiveRunMeta\(sessionId\)/);
   assert.match(app, /function restoreLiveProgress\(sessionId\)/);
-  assert.match(app, /const ownsView = \(\) => Boolean\(streamSessionId && state\.current === streamSessionId\)/);
+  assert.match(app, /const ownsView = \(\) => streamSessionId \? state.current === streamSessionId : viewEpoch === sendViewEpoch && !state.current/);
   assert.match(app, /!assistant \|\| !assistant\.isConnected/);
   assert.match(app, /recordLiveRunEvent\(streamSessionId/);
   assert.doesNotMatch(app, /const ownsView = \(\) => viewEpoch === runViewEpoch/);
