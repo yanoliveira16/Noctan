@@ -64,7 +64,7 @@ for(const [role,text,attachment] of [
  if(attachment){const gallery=document.createElement("div");gallery.className="messageAttachmentGallery";const img=document.createElement("img");img.src=attachment;img.alt="Artefato fictício de exemplo";gallery.append(img);message.append(gallery);}
  $("chat").append(message);
 }
-await view.refresh();view.render();
+window.__previewProjectView=view;await view.refresh();view.render();
 `;
 const html=(await readFile(join(publicDir,"index.html"),"utf8")).replace('<script type="module" src="/app.js"></script>','<script type="module">'+mock+'</script>').replace('<script type="module" src="/connectors.js"></script>','');
 const server=http.createServer(async(req,res)=>{if(req.url==="/"||req.url==="/?normal=1"){res.writeHead(200,{"content-type":"text/html; charset=utf-8"});res.end(html);return;}
@@ -82,7 +82,13 @@ try{
  if(normal){
    await page.locator(".message.assistant").first().waitFor();
    assert.equal(await page.locator("#projectBoard").isVisible(),false);assert.equal(await page.locator(".sidebar").isVisible(),true);
+   const normalSize=await page.locator(".promptShell").evaluate(e=>({shell:e.getBoundingClientRect().width,prompt:e.querySelector("textarea").getBoundingClientRect().width}));
+   assert.ok(normalSize.shell>650&&normalSize.prompt>350,"normal composer unexpectedly collapsed");
    await page.screenshot({path:process.argv[2]||"noctan-normal-chat.png"});
+   await page.evaluate(()=>window.__previewProjectView.openDirectory());
+   await page.getByRole("button",{name:"Importar projetos",exact:true}).click();
+   assert.equal(await page.locator("dialog.projectImportDialog[open] #projectImportFile").count(),1);
+   await page.getByRole("button",{name:"Fechar",exact:true}).click();
  }else{
    await page.locator("#projectBoardContent .boardThread").first().waitFor();
    assert.match(await page.locator("#projectBoardContent").innerText(),/Aguardando você/);
@@ -94,6 +100,10 @@ try{
    assert.equal(await page.locator("#projectBoardLimit").isVisible(),false);
    assert.equal(await page.locator(".boardPrLink.merged").count(),2);
    assert.equal(await page.locator(".boardStatus.running.live").count(),3);
+   const projectSize=await page.locator(".promptShell").evaluate(e=>({shell:e.getBoundingClientRect().width,prompt:e.querySelector("textarea").getBoundingClientRect().width}));
+   assert.ok(projectSize.shell>650&&projectSize.prompt>350,"project composer unexpectedly collapsed");
+   assert.ok(await page.locator("#new").evaluate(e=>e.querySelector("span").getBoundingClientRect().left-e.querySelector("svg").getBoundingClientRect().right<40));
+   assert.equal(await page.locator("#projectBoardFilter svg").evaluate(e=>getComputedStyle(e).stroke!=="none"),true);
    await page.screenshot({path:process.argv[2]||"noctan-project-board.png"});
    await page.locator("#shellSidebarClose").click();assert.equal(await page.locator(".sidebar").isVisible(),false);await page.locator("#projectBoardNavToggle").click();assert.equal(await page.locator(".sidebar").isVisible(),true);
    await page.locator("#projectBoardExpand").click();assert.ok(await page.locator("main").evaluate(e=>e.classList.contains("projectBoardWide")));await page.locator("#projectBoardExpand").click();
