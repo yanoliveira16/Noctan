@@ -55,3 +55,12 @@ export function bindReplyGesture(row,handle,activate,{selection=()=>globalThis.g
   row.addEventListener("pointercancel",reset);
   row.addEventListener("lostpointercapture",reset);
 }
+
+// Revalidate each saved reference against earlier visible history before
+// reconstructing provider context. Never trust a stored excerpt or let a
+// quote resolve to a later/current message. A stale reference fails closed.
+export function validatedReplyHistory(session,history,sanitize=String){
+  return history.map((message,i)=>message?.replyTo?{
+    ...message,replyTo:resolveMessageReply(session,message.replyTo,history.slice(0,i),sanitize)
+  }:message);
+}
