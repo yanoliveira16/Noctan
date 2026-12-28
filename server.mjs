@@ -10,6 +10,7 @@ import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
 import { createGithubPrStatus } from "./github-pr-status.mjs";
+import {isAuthorizedMobileProjectRequest,matchesExpectedProjectMembership} from "./mobile-project-access.mjs";
 import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
@@ -443,12 +444,18 @@ async function pushLiveFollowUp(body) {
     throw Error("Mensagem vazia ou muito longa.");
 
   sessions = mergeSessions(sessions, await loadJson(SESSIONS, {}));
-  const session = sessions[id];
+  let session = sessions[id];
   if (!session) throw Error("Conversa não encontrada");
-  const quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
+  if(!matchesExpectedProjectMembership(session,body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
+  // Validate before saving and revalidate against the current authoritative session after the asynchronous save.
+  let quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
   const savedAttachments=await saveAttachments(inputAttachments);
   if(!text&&!savedAttachments.length)throw Error("Mensagem vazia ou muito longa.");
-  if(active.get(id)!==running)throw Error("A execução terminou antes do envio.");
+  if(active.get(id)!==running||!matchesExpectedProjectMembership(sessions[id],body))
+    throw new ProjectError(409,"A conversa ou execução mudou. Atualize antes de enviar.");
+  session=sessions[id];
+  if(!session)throw new ProjectError(409,"A conversa mudou. Atualize antes de enviar.");
+  quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
 
   running.segmentBreakRequested = true;
   const item = {
@@ -502,7 +509,7 @@ async function pushLiveFollowUp(body) {
   return item;
 }
 
-async function pushAgentFollowUp(sessionId, agentId, prompt) {
+async function pushAgentFollowUp(sessionId, agentId, prompt, scope={}) {
   const running = active.get(sessionId);
   if (!running) throw Error("Não há execução ativa nesta conversa.");
   if (running.provider !== "anthropic") throw Error("Conversa com agents está disponível para o Claude.");
@@ -512,6 +519,8 @@ async function pushAgentFollowUp(sessionId, agentId, prompt) {
   const session = sessions[sessionId];
   const agent = session?.agents?.[agentId];
   if (!session || !agent) throw Error("Agent não encontrado nesta conversa.");
+  if(active.get(sessionId)!==running||(Object.hasOwn(scope,"expectedProjectAssignedAt")&&scope.sessionId!==sessionId)||!matchesExpectedProjectMembership(session,scope))
+    throw new ProjectError(409,"A conversa ou execução mudou. Atualize antes de enviar.");
   addSessionAgentEvent(agent, "user", text, { source: "user" });
   session.updatedAt = new Date().toISOString();
   await saveJson(SESSIONS, sessions);
@@ -744,6 +753,7 @@ function sessionView(s) {
     id: s.id,
     title: s.title,
     projectId: s.projectId || null,
+    projectAssignedAt: s.projectAssignedAt || null,
     projectRole: s.projectRole || null,
     projectParentId: s.projectParentId || null,
     pendingApprovals: [...approvals.entries()].filter(([,a])=>a.sessionId===s.id && a.card).map(([id,a])=>({id,...a.card})),
@@ -866,6 +876,7 @@ async function runAgent(req, res) {
   if ((!originalPrompt && !attachments.length) || originalPrompt.length > 40000)
     return json(res, 400, { error: "Mensagem vazia ou muito longa." });
   sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
+  if(!matchesExpectedProjectMembership(sessions[body.sessionId],body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
   const resumeInterrupted = Boolean(body.resumeInterrupted);
   if(resumeInterrupted) {
     if(body.resumeInterrupted!==true||body.provider!==provider||typeof body.sessionId!=="string"||
@@ -1591,7 +1602,7 @@ async function handleProjectBoard(req,res,id,action) {
   }
   if(req.method!=="POST")return json(res,405,{error:"Método inválido."});
   // POST do painel, não do tunnel/handoff genérico.
-  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Abra o projeto no Noctan local."});
+  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin))&&!isAuthorizedMobileProjectRequest(req,PORT))return json(res,403,{error:"Abra o projeto no Noctan local ou no aplicativo móvel autenticado."});
   const body=await readBody(req);
   if(action==="proposals")return json(res,201,await persistProposals(id,coordinatorId(id),body));
   if(action==="coordinator")return await serializeProjectChange(async()=>{
@@ -2057,7 +2068,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && agentMessageMatch) {
       try {
         const body = await readBody(req);
-        const agent = await pushAgentFollowUp(decodeURIComponent(agentMessageMatch[1]), decodeURIComponent(agentMessageMatch[2]), body.prompt);
+        const agent = await pushAgentFollowUp(decodeURIComponent(agentMessageMatch[1]), decodeURIComponent(agentMessageMatch[2]), body.prompt, body);
         return json(res, 202, { ok: true, agent });
       } catch (error) {
         return json(res, 409, { error: String(error.message || error) });

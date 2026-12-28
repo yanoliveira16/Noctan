@@ -91,8 +91,8 @@ test("Android keeps the working pairing and shows its version", async () => {
     read("mobile/android/app/src/main/assets/index.html"),
     read("mobile/android/app/src/main/java/app/noctan/mobile/MainActivity.java"),
   ]);
-  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await loadSessions\(false\)/);
-  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await loadSessions\(true\)/);
+  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await projects\.refreshList\(\);await loadSessions\(false\)/);
+  assert.match(mobile, /await refreshStatus\(\);rememberConnection\(\);await projects\.refreshList\(\);await loadSessions\(true\)/);
   assert.match(mobile, /\$\("appVersion"\)\.textContent="v"\+window\.NoctanNative\.getVersion\(\)/);
   assert.match(activity, /public String getVersion\(\) \{ return BuildConfig\.VERSION_NAME; \}/);
 });
@@ -102,7 +102,7 @@ test("phone loads PC image attachments with the pairing token and stops re-rende
   assert.match(gateway, /\/\^\\\/api\\\/attachments\\\/\[\^\/\]\+\$\/\.test\(path\)/);
   assert.match(mobile, /function setImageSource\(img,src\)/);
   assert.match(mobile, /fetch\(src,\{headers:authHeaders\(\)\}\)/);
-  assert.match(mobile, /if\(sig!==state\.renderSig\|\|\$\("chat"\)\.childElementCount===0\)\{state\.renderSig=sig;renderSession\(s\)\}/);
+  assert.match(mobile, /if\(sig!==state\.renderSig\|\|\$\("chat"\)\.childElementCount===0\)\{state\.renderSig=sig;renderSession\(s\);\}/);
 });
 
 test("phone hides empty terminal-task agents and only paints Agents purple while one runs", async () => {

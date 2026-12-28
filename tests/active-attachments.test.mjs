@@ -7,11 +7,11 @@ const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 const css = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
 
 test("active run accepts file-only and text-plus-file follow-ups", () => {
-  assert.match(server, /saveAttachments\(body\.attachments\)/);
+  assert.match(server, /saveAttachments\(inputAttachments\)/);
   assert.match(server, /savedAttachments\.length/);
   assert.match(server, /priority: "now"/);
   assert.match(app, /const attachments = \[\.\.\.state\.attachments\]/);
-  assert.match(app, /JSON\.stringify\(\{ sessionId: targetSessionId, prompt, attachments \}\)/);
+  assert.match(app, /JSON\.stringify\(\{ sessionId: targetSessionId, prompt, attachments, replyTo:replyRequest\(quoted\) \}\)/);
   assert.match(app, /prompt \|\| "Arquivo anexado"/);
 });
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {coordinatorId,coordinatorSession,proposeProjectTasks,dispatchPlan,assertBatchRun,projectBoard,coordinatorReport} from "../project-coordinator.mjs";
 import {ProjectError,requireHandoffWorkspace} from "../projects.mjs";
+import {isAuthorizedMobileProjectRequest} from "../mobile-project-access.mjs";
 
 const now="2026-12-28T00:00:00.000Z";
 const p={id:"A",name:"Primal",workspace:process.cwd(),repo:"yanoliveira16/primal-gods",updatedAt:now};
@@ -71,7 +72,7 @@ test("rota real de lote: rejeita origem/modelo/duplicação e dispara /api/run d
   const fetchMock=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});await hold;return {ok:true,body:{getReader:()=>({read:async()=>({done:true})})}};};
   const scope={config:{provider:"openai",openaiModel:model.model,effort:model.effort},sessions:fx.sessions,loadJson:async()=>fx.sessions,SESSIONS:"sessions",withoutDeletedSessions:s=>s,mergeSessions:(a,b)=>({...a,...b}),projects:{},
     selectedProject:async(_,id)=>{assert.equal(id,p.id);return p;},requireHandoffWorkspace,saveJson:async()=>{saves++;},ProjectError,proposeProjectTasks,coordinatorId,coordinatorSession,dispatchPlan,projectBoard,isProjectWorker:s=>s?.projectRole==="worker",BATCH_LIMIT:6,active,approvals,projectStarting,projectLaunching,deletedSessions,lastRunEndedWithBillingError:()=>false,
-    HOST:"127.0.0.1",PORT:4177,readBody:async req=>req.body,json:(_,status,body)=>({status,body}),fetch:fetchMock,process:{env:{OPENAI_API_KEY:"mock-key"}}};
+    HOST:"127.0.0.1",PORT:4177,isAuthorizedMobileProjectRequest,readBody:async req=>req.body,json:(_,status,body)=>({status,body}),fetch:fetchMock,process:{env:{OPENAI_API_KEY:"mock-key"}}};
   const handle=new Function(...Object.keys(scope),part+"\nreturn handleProjectBoard;")(...Object.values(scope));
   const call=(body,origin="http://127.0.0.1:4177")=>handle({method:"POST",headers:{origin},body},{},p.id,"dispatch");
   const body={ids:fx.tasks.map(t=>t.id),model,resumeOnRestart:true};

@@ -36,7 +36,7 @@ export function bindReplyGesture(row,handle,activate,{selection=()=>globalThis.g
     if(event.pointerType!=="touch"&&!handle.contains(event.target))return;
     if(selection())return;
     start={id:event.pointerId,x:event.clientX,y:event.clientY};
-    if(event.pointerType!=="touch")row.setPointerCapture?.(event.pointerId);
+    if(event.pointerType!=="touch")handle.setPointerCapture?.(event.pointerId);
   });
   row.addEventListener("pointermove",event=>{
     if(!start||start.id!==event.pointerId)return;

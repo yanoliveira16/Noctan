@@ -31,14 +31,14 @@ test("horizontal threshold, not vertical, not tiny movements",()=>{
 test("DOM pointer simulation: mouse handle, touch, scroll, selection, cancel",()=>{
   const listeners=new Map, props=new Map;
   const row={addEventListener:(n,fn)=>listeners.set(n,fn),style:{setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)},setPointerCapture(){}};
-  const handle={contains:t=>t==="handle"}, target={closest:()=>null};
+  let captures=0;const handle={contains:t=>t==="handle",setPointerCapture:()=>captures++}, target={closest:()=>null};
   // use objects so the listener can test closest
   const h={closest:()=>null};handle.contains=t=>t===h;
   let selected="",activated=0;
   bindReplyGesture(row,handle,()=>activated++,{selection:()=>selected});
   const fire=(name,extra={})=>listeners.get(name)({isPrimary:true,button:0,pointerType:"mouse",pointerId:1,clientX:0,clientY:0,target:h,...extra});
   fire("pointerdown",{target});fire("pointerup",{clientX:100});assert.equal(activated,0);
-  fire("pointerdown");fire("pointermove",{clientX:70});assert.ok(props.has("--reply-drag"));
+  fire("pointerdown");assert.equal(captures,1);fire("pointermove",{clientX:70});assert.ok(props.has("--reply-drag"));
   fire("pointerup",{clientX:70});assert.equal(activated,1);assert.equal(props.size,0);
   fire("pointerdown",{pointerType:"touch",target});fire("pointermove",{clientX:15,clientY:40});fire("pointerup",{clientX:100});assert.equal(activated,1);
   fire("pointerdown",{pointerType:"touch",target});fire("pointerup",{clientX:-70});assert.equal(activated,2);
@@ -47,7 +47,7 @@ test("DOM pointer simulation: mouse handle, touch, scroll, selection, cancel",()
 });
 test("entrypoints wire both idle/follow-up, persisted metadata, history resync and safe display",()=>{
  const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8"),app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
- assert.equal((server.match(/resolveMessageReply\(/g)||[]).length,3);
+ assert.equal((server.match(/resolveMessageReply\(/g)||[]).length,4);
  assert.equal((server.match(/\.\.\.\(quote\?\{replyTo:quote\}:\{\}\)/g)||[]).length,2);
  assert.equal((app.match(/replyTo:replyRequest\(quoted\)/g)||[]).length,3);
  assert.ok(app.includes("m.attachments, m.replyTo]"));
@@ -114,4 +114,38 @@ test("follow-up emptiness is checked after attachment storage and before mutatio
  assert.ok(save>=0&&save<check&&check<mutate);
  assert.equal((src.match(/withMessageReply\(m.text,m.replyTo\)/g)||[]).length,2);
  assert.ok(src.includes("validatedReplyHistory(s,projectVisibleHistory(s,historyBeforeCurrent),sensitiveText)"));
+});
+import {matchesExpectedProjectMembership} from "../mobile-project-access.mjs";
+import {projectVisibleHistory,ProjectError} from "../projects.mjs";
+import {basename} from "node:path";
+test("combined actual live follow-up entrypoint: quote, stale scope, stale edit, empty attachments",async()=>{
+  const src=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+  const fn=src.slice(src.indexOf("async function pushLiveFollowUp(body)"),src.indexOf("async function pushAgentFollowUp"));
+  const assigned="2026-12-27T00:00:00Z",body={sessionId:"s1",projectId:"p1",expectedProjectAssignedAt:assigned,prompt:"Resposta",attachments:[],replyTo:{...r,text:"forged"}};
+  const make=(mode)=>{
+    const session={...s,projectAssignedAt:assigned,messages:[{...a}]},sessions={s1:session};
+    const running={provider:"anthropic",pendingInputs:[]},active=new Map([["s1",running]]);
+    let writes=0;
+    const stubs={sessions,active,mergeSessions:(x)=>x,loadJson:async()=>({}),SESSIONS:"fixture",
+      matchesExpectedProjectMembership,ProjectError,resolveMessageReply,projectVisibleHistory,sensitiveText:String,
+      saveAttachments:async()=>{
+        if(mode==="scope")sessions.s1={...session,projectId:"p2",projectAssignedAt:"2026-12-28T00:01:00Z"};
+        if(mode==="edit")session.messages[0].editedAt="2026-12-28T00:01:00Z";
+        return [];
+      },
+      basename,saveJson:async()=>writes++,withMessageReply,normalizeChromeCommand:String,send:()=>{}};
+    const actual=new Function(...Object.keys(stubs),fn+"\nreturn pushLiveFollowUp;")(...Object.values(stubs));
+    return {session,running,actual,writes:()=>writes};
+  };
+  const good=make("good"),item=await good.actual(body);
+  assert.equal(good.writes(),1);assert.equal(good.session.messages.length,2);assert.equal(item.replyTo.text,"Original");
+  assert.equal(good.running.pendingInputs.length,1);
+  assert.equal(good.running.pendingInputs[0].message.content.match(/Referência escolhida pelo usuário/g).length,1);
+  for(const mode of ["scope","edit","empty"]){
+    const f=make(mode);
+    const input=mode==="empty"?{...body,prompt:"",attachments:[{}]}:body;
+    await assert.rejects(f.actual(input),/mudou|indisponível|vazia/);
+    assert.equal(f.writes(),0);assert.equal(f.running.pendingInputs.length,0);assert.equal(f.session.messages.length,1);
+    assert.equal(f.running.segmentBreakRequested,undefined);
+  }
 });

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { isRelayNotice } from "../relay-coordinator-notice.mjs";
 import { isProjectWorker } from "../project-coordinator.mjs";
 import { ProjectError } from "../projects.mjs";
+import {matchesExpectedProjectMembership} from "../mobile-project-access.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, rename, rm } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ const mobile = read("mobile/android/app/src/main/assets/index.html");
 const gateway = read("mobile-gateway.mjs");
 
 test("live subagents accept direct user messages through their own route", () => {
-  assert.match(server, /async function pushAgentFollowUp\(sessionId, agentId, prompt\)/);
+  assert.match(server, /async function pushAgentFollowUp\(sessionId, agentId, prompt, scope=\{\}\)/);
   assert.match(server, /addSessionAgentEvent\(agent, "user", text, \{ source: "user" \}\)/);
   assert.match(server, /\/\^\\\/api\\\/sessions\\\/\(\[\^\/\]\+\)\\\/agents\\\/\(\[\^\/\]\+\)\\\/messages\$\//);
   assert.match(server, /await pushAgentFollowUp\(/);
@@ -168,9 +169,9 @@ test("manual and boot resume require exact authoritative provider/checkpoint; st
   const runStart=server.indexOf("async function runAgent("),preStart=server.indexOf("  sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));",runStart),preEnd=server.indexOf("  if (active.has(id)",preStart);
   assert.ok(preStart>runStart&&preEnd>preStart);
   const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-  const preflight=new AsyncFunction("sessions","body","provider","attachments","deletedSessions","mergeSessions","loadJson","SESSIONS","randomUUID","assertResumeRequest","ProjectError",server.slice(preStart,preEnd)+"\nreturn id;");
+  const preflight=new AsyncFunction("sessions","body","provider","attachments","deletedSessions","mergeSessions","loadJson","SESSIONS","randomUUID","assertResumeRequest","ProjectError","matchesExpectedProjectMembership",server.slice(preStart,preEnd)+"\nreturn id;");
   let allocations=0;const body={sessionId:"old",provider:"openai",resumeInterrupted:true,resumeCheckpoint:expected};
-  const check=(sessions,b=body,deleted={})=>preflight(sessions,b,"openai",[],deleted,(m,d)=>({...m,...d}),async()=>({}),"unused",()=>{allocations++;return "new";},assertResumeRequest,ProjectError);
+  const check=(sessions,b=body,deleted={})=>preflight(sessions,b,"openai",[],deleted,(m,d)=>({...m,...d}),async()=>({}),"unused",()=>{allocations++;return "new";},assertResumeRequest,ProjectError,matchesExpectedProjectMembership);
   assert.equal(await check({old:legacy}),"old");
   for(const ss of [{},{old:finished},{old:newer}])await assert.rejects(()=>check(ss),e=>e.status===409);
   await assert.rejects(()=>check({old:legacy},body,{old:true}),e=>e.status===409);

@@ -133,7 +133,7 @@ test("switching/opening a chat never auto-resumes an inFlight run", () => {
   const render = new Function("message", filter + "\nreturn historyMessage;")((...args) => rows.push(args));
   render({ role: "user", text: "Retomar execução interrompida" }, 0);
   render({ role: "user", text: "normal" }, 1);
-  assert.deepEqual(rows, [["user", "normal", [], 1]]);
+  assert.deepEqual(rows, [["user", "normal", [], 1,{role:"user",text:"normal"}]]);
 });
 
 test("conversation switching preserves the same live stream and elapsed progress", () => {

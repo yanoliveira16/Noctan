@@ -14,7 +14,10 @@ test('desktop starts authenticated mobile gateway without exposing core API port
   assert.ok(pkg.build.files.includes('mobile-gateway.mjs'));
   assert.match(gateway, /HOST = "0\.0\.0\.0"/);
   assert.match(gateway, /authorization/);
-  assert.match(gateway, /Bearer /);
+  assert.match(gateway, /authenticateMobileBearer\(auth,token\)/);
+  const access=readFileSync(new URL('../mobile-project-access.mjs',import.meta.url),'utf8');
+  assert.match(access,/Bearer /);
+  assert.ok(pkg.build.files.includes('mobile-project-access.mjs'));
   assert.match(gateway, /127\.0\.0\.1/);
   assert.match(gateway, /controle movel/);
 });
