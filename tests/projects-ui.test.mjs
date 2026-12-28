@@ -77,6 +77,9 @@ test("página, cards, projeto selecionado, controle de pasta e nova thread",asyn
 test("criar/editar projeto envia só os campos explícitos; arquivo conserva histórico",async()=>{
   const f=fixture();await f.view.openDirectory();
   f.view.showEditor();
+  assert.equal(f.$("projectField_shareThreadContext").checked,true);
+  f.view.showEditor(f.view.find("pi"));assert.equal(f.$("projectField_shareThreadContext").checked,false);
+  f.view.showEditor();assert.equal(f.$("projectField_shareThreadContext").checked,true);
   f.$("projectField_name").value="Novo";
   f.$("projectField_workspace").value="C:\\Novo";
   f.$("projectField_repo").value="yan/novo";
@@ -197,4 +200,24 @@ test("entrada real HTML/JS/CSS tem IDs únicos e integração preservada em LF e
     assert.ok(normalized.includes('class="biglogo"') || normalized.includes("draftKeyForProject"));
   }
   assert.match(html,/id="connectorsBtn"/); assert.match(html,/id="claudePicker"/); assert.match(html,/id="openaiCatalog"/);
+});
+
+test("loadSession real disables sending after failed load; retry adopts authoritative project and draft",async()=>{
+  const loadSource=sourceSection(realApp,"async function loadSession(id)","function updateCost()");
+  const sendSource=sourceSection(realApp,"async function send() {","\nfunction lines(id)");
+  const state={current:"old",currentProjectId:"other",loadingSession:false,running:false,remoteRunning:false,attachments:[],sessions:[{id:"S",projectId:"stale"}],config:{}};
+  const els=new Map(), restored=[],requests=[];
+  const $=id=>{if(!els.has(id))els.set(id,{disabled:false,value:"draft",textContent:"",replaceChildren(){}});return els.get(id);};
+  let reject=true;
+  const request=async path=>{requests.push(path);if(reject)throw Error("offline");return {id:"S",projectId:"confirmed",messages:[],title:"Loaded",liveActive:false};};
+  const stubs={state,$,projectIdFromSession,request,saveDraft(){},detachRun(){},endProgress(){},renderAttachments(){},setSessionAgents(){},show(){},updateSessions(){},setSlashCommands(){},updateProviderUI(){},setPromptHistory(){},restoreDraft:id=>restored.push(id),historyMessage(){},rememberHistory(){},updateCost(){},followRemoteSession(){throw Error("not live");}};
+  const load=new Function(...Object.keys(stubs),"let viewEpoch=0,draftKey='old';\n"+loadSource+"\nreturn loadSession;")(...Object.values(stubs));
+  await assert.rejects(load("S"),/offline/);
+  assert.equal(state.current,"S");assert.equal(state.loadingSession,true);assert.equal($("send").disabled,true);assert.equal($("prompt").disabled,true);
+  const send=new Function("state",sendSource+"\nreturn send;")(state);
+  await send();assert.deepEqual(requests,["/api/sessions/S"]);assert.deepEqual(restored,[]);
+  reject=false;await load("S");
+  assert.equal(state.current,"S");assert.equal(state.currentProjectId,"confirmed");
+  assert.equal(state.loadingSession,false);assert.equal($("send").disabled,false);assert.equal($("prompt").disabled,false);
+  assert.deepEqual(restored,["S"]);assert.deepEqual(requests,["/api/sessions/S","/api/sessions/S"]);
 });
