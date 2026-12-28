@@ -285,7 +285,7 @@ function mergeSessions(stored, incoming) {
   }
   return merged;
 }
-async function saveJson(path,obj) {
+async function saveJson(path,obj,resumeGuard=null) {
   await mkdir(dirname(path), {recursive:true});
   if (path !== SESSIONS) {
     const tmp=path+".tmp-"+randomUUID();
@@ -297,6 +297,12 @@ async function saveJson(path,obj) {
   const taken=true;
   try {
     const onDisk=await loadJson(SESSIONS,{});
+    // The expected checkpoint is verified AGAIN under the storage lock. A second
+    // process cannot claim an older snapshot after one has advanced it.
+    if(resumeGuard) {
+      if(deletedSessions[resumeGuard.id])throw new ProjectError(409,"Conversa apagada.");
+      assertResumeRequest(onDisk[resumeGuard.id],resumeGuard.provider,resumeGuard.expected);
+    }
     const merged=withoutDeletedSessions(mergeSessions(onDisk,obj));
     const tmp=SESSIONS+".tmp-"+randomUUID();
     await writeFile(tmp,JSON.stringify(merged,null,2),{mode:0o600});
@@ -315,14 +321,14 @@ function withoutDeletedSessions(store) {
 
 async function deleteSessionById(id) {
   if (isProjectCoordinator(sessions[id]) || projectLaunching.has(id)) throw Error("Não é possível apagar o coordenador do projeto ou uma conversa em execução.");
-  if (!id || active.has(id)) throw Error("Não é possível apagar uma conversa em execução.");
+  if (!id || active.has(id) || projectStarting.has(id)) throw Error("Não é possível apagar uma conversa em execução.");
   await mkdir(dirname(SESSIONS), { recursive: true });
   const lock = await takeSessionsLock();
   const taken = true;
   try {
     const onDisk = withoutDeletedSessions(await loadJson(SESSIONS, {}));
     if (!onDisk[id] && !sessions[id]) return false;
-    if (isProjectCoordinator(onDisk[id]) || projectLaunching.has(id)) throw Error("Não é possível apagar o coordenador do projeto ou uma conversa em execução.");
+    if (isProjectCoordinator(onDisk[id]) || projectLaunching.has(id) || projectStarting.has(id) || active.has(id)) throw Error("Não é possível apagar o coordenador do projeto ou uma conversa em execução.");
     deletedSessions[id] = new Date().toISOString();
     await saveJson(DELETED_SESSIONS, deletedSessions);
     delete onDisk[id];
@@ -350,8 +356,9 @@ async function appendSessionNotice(id, text, meta = {}) {
 }
 
 async function editSessionUserMessage(id, index, text) {
-  if (active.has(id)) throw Error("Pare a execução antes de editar uma mensagem.");
+  if (active.has(id) || projectStarting.has(id)) throw Error("Pare a execução antes de editar uma mensagem.");
   sessions = mergeSessions(sessions, await loadJson(SESSIONS, {}));
+  if (active.has(id) || projectStarting.has(id)) throw Error("Pare a execução antes de editar uma mensagem.");
   const session = sessions[id];
   if (!session) throw Error("Conversa não encontrada");
   const target = session.messages && session.messages[index];
@@ -762,8 +769,32 @@ function inFlightIsRecent(session) {
   const stamp = Date.parse(session?.inFlight?.lastCheckpointAt || session?.updatedAt || session?.inFlight?.startedAt || "");
   return Number.isFinite(stamp) && Date.now() - stamp <= BOOT_RECOVERY_MAX_AGE_MS;
 }
+function savedResumeProvider(session) {
+  const stored=session?.provider, checkpoint=session?.inFlight?.provider;
+  if(stored!=null&&checkpoint!=null&&stored!==checkpoint)return null;
+  const preferred=checkpoint??stored;
+  return preferred==="openai"||preferred==="anthropic"?preferred:null;
+}
+function resumeCheckpoint(session) {
+  const f=session?.inFlight;
+  if(!f)return null;
+  const startedAt=f.startedAt,lastCheckpointAt=f.lastCheckpointAt||startedAt,
+    resumeCount=f.resumeCount??0,updatedAt=session.updatedAt||lastCheckpointAt;
+  if(typeof startedAt!=="string"||typeof lastCheckpointAt!=="string"||typeof updatedAt!=="string"||
+    ![startedAt,lastCheckpointAt,updatedAt].every(x=>Number.isFinite(Date.parse(x)))||
+    Date.parse(lastCheckpointAt)<Date.parse(startedAt)||!Number.isSafeInteger(resumeCount)||resumeCount<0)return null;
+  return {startedAt,lastCheckpointAt,resumeCount,updatedAt};
+}
+function assertResumeRequest(session,provider,expected) {
+  const actual=resumeCheckpoint(session);
+  if(!actual||savedResumeProvider(session)!==provider||!expected||
+    actual.startedAt!==expected.startedAt||actual.lastCheckpointAt!==expected.lastCheckpointAt||
+    actual.resumeCount!==expected.resumeCount||actual.updatedAt!==expected.updatedAt)
+    throw new ProjectError(409,"A execução interrompida mudou ou terminou. Abra a conversa novamente antes de retomar.");
+  return actual;
+}
 function bootRecoveryEligible(session) {
-  return (!isProjectWorker(session) || session.projectResumeAllowed === true) && session?.inFlight?.bootRecoveryVersion === 1 && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
+  return (!isProjectWorker(session) || session.projectResumeAllowed === true) && session?.inFlight?.bootRecoveryVersion === 1 && Boolean(resumeCheckpoint(session) && savedResumeProvider(session)) && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
 }
 function send(res, type, data) {
   if (!res.writableEnded)
@@ -824,6 +855,12 @@ async function runAgent(req, res) {
   if ((!originalPrompt && !attachments.length) || originalPrompt.length > 40000)
     return json(res, 400, { error: "Mensagem vazia ou muito longa." });
   sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
+  const resumeInterrupted = Boolean(body.resumeInterrupted);
+  if(resumeInterrupted) {
+    if(body.resumeInterrupted!==true||body.provider!==provider||typeof body.sessionId!=="string"||
+       deletedSessions[body.sessionId]||attachments.length)throw new ProjectError(409,"Retomada inválida.");
+    assertResumeRequest(sessions[body.sessionId],provider,body.resumeCheckpoint);
+  }
   const id =
     typeof body.sessionId === "string" && Object.hasOwn(sessions,body.sessionId)
       ? body.sessionId
@@ -859,9 +896,14 @@ async function runAgent(req, res) {
       : "",
   ].join("");
   const editReplayIndex = Number.isInteger(body.editReplayIndex) ? body.editReplayIndex : null;
-  const resumeInterrupted = Boolean(body.resumeInterrupted);
+  if(resumeInterrupted) {
+    await syncProjectSessions();
+    if(deletedSessions[id]||(sessions[id]?.projectId||null)!==requestedProjectId||editReplayIndex!==null||body.agentTargetId)
+      throw new ProjectError(409,"A conversa mudou antes da retomada.");
+    assertResumeRequest(sessions[id],provider,body.resumeCheckpoint);
+  }
   let agentTargetId = typeof body.agentTargetId === "string" ? body.agentTargetId.trim() : "";
-  const s = sessions[id] || {
+  const s = (resumeInterrupted ? structuredClone(sessions[id]) : sessions[id]) || {
     id,
     title: (originalPrompt || "Arquivo anexado").slice(0, 65),
     createdAt: new Date().toISOString(),
@@ -931,8 +973,12 @@ async function runAgent(req, res) {
     agentId: agentTargetId || null,
   };
   if (targetAgent && !resumeInterrupted) addSessionAgentEvent(targetAgent, "user", originalPrompt, { source: "user" });
-  sessions[id] = s;
-  await saveJson(SESSIONS, sessions);
+  if(resumeInterrupted) {
+    await saveJson(SESSIONS,{...sessions,[id]:s},{id,provider,expected:body.resumeCheckpoint});
+  } else {
+    sessions[id] = s;
+    await saveJson(SESSIONS, sessions);
+  }
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
@@ -1919,6 +1965,7 @@ const server = http.createServer(async (req, res) => {
         billingBlocked,
         liveActive: active.has(id),
         resumeCount: Number(session.inFlight?.resumeCount || 0),
+        resumeCheckpoint:eligible?resumeCheckpoint(session):null,
       });
     }
 
@@ -2190,9 +2237,10 @@ async function resumeSessionForThisBoot(session) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sessionId: session.id,
-        provider: session.provider || session.inFlight.provider || "anthropic",
+        provider: savedResumeProvider(session),
         prompt: "Retomar execução interrompida",
         resumeInterrupted: true,
+        resumeCheckpoint: resumeCheckpoint(session),
       }),
     });
     if (!response.ok) throw Error((await response.text()).slice(0, 1000));

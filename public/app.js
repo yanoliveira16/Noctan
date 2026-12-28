@@ -1251,7 +1251,16 @@ async function resumeInterruptedRun(session) {
     throw error;
   }
 }
+function requestedResumeCheckpoint(session) {
+  const f=session?.inFlight;if(!f)return null;
+  const startedAt=f.startedAt,lastCheckpointAt=f.lastCheckpointAt||startedAt,
+    resumeCount=f.resumeCount??0,updatedAt=session.updatedAt||lastCheckpointAt;
+  if(typeof startedAt!=="string"||typeof lastCheckpointAt!=="string"||typeof updatedAt!=="string"||
+     !Number.isSafeInteger(resumeCount)||resumeCount<0)return null;
+  return {startedAt,lastCheckpointAt,resumeCount,updatedAt};
+}
 async function recoverInterruptedSessionAtBoot(session,manual=false) {
+  let expected=manual?requestedResumeCheckpoint(session):null;
   if(!manual) {
     const claim = await request(`/api/sessions/${encodeURIComponent(session.id)}/claim-boot-recovery`, {
       method: "POST",
@@ -1264,7 +1273,9 @@ async function recoverInterruptedSessionAtBoot(session,manual=false) {
       if (claim.liveActive && state.current === session.id && !state.running && !state.remoteRunning) await loadSession(session.id);
       return;
     }
+    expected=claim.resumeCheckpoint;
   }
+  if(!expected)throw Error("O checkpoint mudou ou não pode ser confirmado. Abra a conversa novamente.");
   if (state.current === session.id) {
     state.remoteRunning = true;
     show($("cancel"), true);
@@ -1275,7 +1286,7 @@ async function recoverInterruptedSessionAtBoot(session,manual=false) {
   const response = await fetch("/api/run", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, provider: session.provider || session.inFlight?.provider || "anthropic", prompt: "Retomar execução interrompida", resumeInterrupted: true }),
+    body: JSON.stringify({ sessionId: session.id, provider: session.inFlight?.provider || session.provider, prompt: "Retomar execução interrompida", resumeInterrupted: true, resumeCheckpoint: expected }),
   });
   if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "Falha ao retomar conversa interrompida.");
   const reader=response.body.getReader(), decoder=new TextDecoder();
