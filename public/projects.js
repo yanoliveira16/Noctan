@@ -49,9 +49,13 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   const main = doc.querySelector("main");
   let items = [], ready = false, error = "", pageOpen = false, detail = undefined, detailError = "", loadSequence = 0, detailSequence = 0;
   let editorId = null, moveId = null, editorSequence = 0, lastPageSignature = "";
-  const collapsed = new Set();
-  let boardData=null,boardProject=null,boardTab="threads",boardClosed=false,boardInFlight=false,boardNext=0,boardError="",boardSignature="",boardNavOpen=false,boardWide=false;
-  const boardSeen=new Set(),boardSelected=new Set(),boardGroupCollapsed=new Set();
+  const collapsed = new Set(),sidebarSeen=new Set();
+  const pinned=new Set();try{for(const id of JSON.parse(globalThis.localStorage?.getItem("noctan.pinnedProjects")||"[]"))if(typeof id==="string")pinned.add(id);}catch{}
+  function savePinned(){try{globalThis.localStorage?.setItem("noctan.pinnedProjects",JSON.stringify([...pinned]));}catch{}}
+  const tone=name=>[...String(name||"")].reduce((n,c)=>(n+c.charCodeAt(0))%5,0);
+  let boardData=null,boardProject=null,boardTab="threads",boardClosed=false,boardInFlight=false,boardNext=0,boardError="",boardSignature="",boardNavOpen=true,boardWide=false,boardFilterActive=false;
+  const boardSeen=new Set(),boardSelected=new Set(),boardGroupCollapsed=new Set(["completed"]);
+  const navHistory=[];let navIndex=-1,navReplay=false;
   const find = id => items.find(project => project.id === id);
   const make = (tag, className = "", text) => {
     const el = doc.createElement(tag);
@@ -209,15 +213,21 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   function renderSidebar() {
     const el = $("sessions");
     el.replaceChildren();
-    for (const group of allGroups($("sessionSearch").value)) {
+    const groups=allGroups($("sessionSearch").value).sort((a,b)=>Number(pinned.has(b.project?.id))-Number(pinned.has(a.project?.id)));
+    const validProjects=groups.filter(g=>g.project?.id&&!g.project.archived&&!g.project.unavailable);
+    $("shellProjectSection").textContent=validProjects.length&&validProjects.every(g=>pinned.has(g.project.id))?"Fixados":validProjects.some(g=>pinned.has(g.project.id))?"Fixados e projetos":"Projetos";
+    for (const group of groups) {
       const p = group.project, id = p?.id || null, search = $("sessionSearch").value.trim();
       if (search && !group.sessions.length && !(p?.name || "Sem projeto").toLowerCase().includes(search.toLowerCase())) continue;
+      if(id&&!sidebarSeen.has(id)){sidebarSeen.add(id);collapsed.add(id);}
       const container = make("div","projectSidebarGroup");
       const head = make("div","projectSidebarHead");
       const toggle = button(collapsed.has(id) ? "▸" : "▾","projectGroupToggle", ()=>{ if(collapsed.has(id))collapsed.delete(id);else collapsed.add(id);renderSidebar(); });
       toggle.setAttribute("aria-label",(collapsed.has(id)?"Expandir ":"Recolher ")+(p?.name || "Sem projeto"));
       toggle.setAttribute("aria-expanded",String(!collapsed.has(id)));
-      const title = button(p?.name || "Sem projeto","projectGroupName",()=>safeCall(()=>openProject(id)));
+      const title = button("","projectGroupName",()=>safeCall(()=>openProject(id)));
+      if(id){const mark=make("span","projectNavMark tone"+tone(p?.name),"◇");mark.setAttribute("aria-hidden","true");title.append(mark);}
+      title.append(make("span","projectNavName",p?.name||"Sem projeto"));
       title.title = p?.name || "Conversas sem projeto";
       if (id && (id === currentProjectId() || (pageOpen && detail === id))) head.classList.add("selected");
       if (p?.archived) title.classList.add("archived");
@@ -226,7 +236,9 @@ export function createProjectsView({doc = document, request, sessions, currentSe
       add.title = p ? "Nova conversa neste projeto" : "Nova conversa sem projeto";
       add.setAttribute("aria-label",add.title + (id ? ": " + p.name : ""));
       add.disabled = Boolean(p?.archived || p?.unavailable);
-      head.append(toggle,title,count,add); container.append(head);
+      const pin=button(pinned.has(id)?"★":"☆","projectGroupPin",()=>{if(!id)return;if(pinned.has(id))pinned.delete(id);else pinned.add(id);savePinned();renderSidebar();});
+      pin.title=pinned.has(id)?"Desafixar projeto":"Fixar projeto";pin.setAttribute("aria-label",pin.title);pin.setAttribute("aria-pressed",String(pinned.has(id)));pin.disabled=!id||Boolean(p?.unavailable);
+      head.append(toggle,title,count);if(id)head.append(pin);head.append(add);container.append(head);
       if (!collapsed.has(id) || search) for (const s of group.sessions) {
         const row = make("div","sessionRow projectSessionRow" + (currentSession() === s.id ? " active" : ""));
         const b = button(textOr(s.title,"Conversa sem título"),"session",()=>safeCall(()=>openThread(s.id)));
@@ -245,10 +257,12 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   function renderContext() {
     const id = currentProjectId(), p = find(id);
     const badge = $("threadProjectBadge");
+    main?.classList.toggle("coordinatorChat",Boolean(id&&sessions().find(s=>s.id===currentSession())?.projectRole==="coordinator"));
     badge.textContent = id ? textOr(p?.name,"Projeto indisponível") : "Sem projeto";
     badge.title = id ? "Abrir o projeto desta conversa" + (p?.workspaceConnected ? " · Pasta própria conectada" : " · Pasta própria não confirmada") : "Ver conversas sem projeto";
     badge.classList.toggle("assigned",Boolean(id));
     badge.classList.toggle("archived",Boolean(p?.archived));
+    for(let i=0;i<5;i++)badge.classList.toggle("tone"+i,Boolean(id)&&i===tone(p?.name));
     badge.onclick = () => safeCall(()=>openProject(id));
     const workspace = id && !p ? "Workspace não confirmado" : textOr(p?.effectiveWorkspace, textOr(p?.workspace, textOr(globalWorkspace(),"Configure seu workspace")));
     const label = [workspace, textOr(p?.repo)].filter(Boolean).join(" · ");
@@ -387,18 +401,23 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const panel=$("projectBoard"); if(!panel)return;
     const id=currentProjectId(),p=find(id);
     if(boardProject!==id) {
-      boardProject=id;boardData=null;boardTab="threads";boardClosed=false;boardNext=0;boardError="";boardSignature="";boardNavOpen=false;boardWide=false;
-      boardSeen.clear();boardSelected.clear();boardGroupCollapsed.clear();$("projectBoardSearch").value="";$("projectBoardResume").checked=false;
+      boardProject=id;boardData=null;boardTab="threads";boardClosed=false;boardNext=0;boardError="";boardSignature="";boardWide=false;boardFilterActive=false;
+      boardSeen.clear();boardSelected.clear();boardGroupCollapsed.clear();boardGroupCollapsed.add("completed");$("projectBoardSearch").value="";$("projectBoardResume").checked=false;
     }
     const showPanel=Boolean(id&&p&&!pageOpen&&!boardClosed);
     panel.hidden=!showPanel;main?.classList.toggle("projectBoardOpen",showPanel);
     main?.classList.toggle("projectBoardNavOpen",showPanel&&boardNavOpen);
+    main?.classList.toggle("shellNavClosed",!boardNavOpen);
     main?.classList.toggle("projectBoardWide",showPanel&&boardWide);
-    $("projectBoardNavToggle").hidden=!showPanel;
-    $("projectBoardNavToggle").setAttribute("aria-expanded",String(showPanel&&boardNavOpen));
+    $("projectBoardNavToggle").hidden=boardNavOpen;
+    $("projectBoardNavToggle").setAttribute("aria-expanded",String(boardNavOpen));
+    $("shellSidebarResize").hidden=!boardNavOpen;
+    $("shellSidebarClose").setAttribute("aria-expanded",String(boardNavOpen));
+    $("projectLibraryBtn").disabled=!id||!p||pageOpen;
+    $("projectLibraryBtn").setAttribute("aria-pressed",String(showPanel&&boardTab==="artifacts"));
     $("projectBoardNavToggle").title=boardNavOpen?"Ocultar navegação":"Mostrar navegação";
     $("projectBoardNavToggle").setAttribute("aria-label",$("projectBoardNavToggle").title);
-    $("projectFocusSettings").hidden=!showPanel;
+    $("projectFocusSettings").hidden=false;
     $("projectBoardExpand").setAttribute("aria-pressed",String(boardWide));
     $("projectBoardExpand").setAttribute("aria-label",boardWide?"Restaurar proporção do painel":"Ampliar painel");
     $("projectBoardExpand").title=boardWide?"Restaurar proporção":"Ampliar painel";
@@ -409,7 +428,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     $("projectBoardName").textContent=p.name;
     const term=$("projectBoardSearch").value.trim().toLowerCase();
     const tasks=boardData?.threads||[];
-    const sig=JSON.stringify([boardTab,term,boardData,boardError,[...boardSelected],[...boardGroupCollapsed],currentSession(),p.updatedAt]);
+    const sig=JSON.stringify([boardTab,term,boardData,boardError,[...boardSelected],[...boardGroupCollapsed],boardFilterActive,currentSession(),p.updatedAt,Math.floor(Date.now()/60000)]);
     if(sig===boardSignature)return;
     boardSignature=sig;
     $("projectBoardThreadsTab").classList.toggle("selected",boardTab==="threads");
@@ -419,6 +438,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     $("projectBoardThreadCount").textContent=String(tasks.length);
     $("projectBoardSearch").hidden=boardTab!=="threads";
     $("projectBoardSearchRow").hidden=boardTab!=="threads";
+    $("projectBoardFilter").setAttribute("aria-pressed",String(boardFilterActive));
     const content=$("projectBoardContent");content.replaceChildren();
     const action=$("projectBoardActions");
     action.hidden=boardTab!=="threads"||!tasks.some(t=>t.queued);
@@ -435,16 +455,15 @@ export function createProjectsView({doc = document, request, sessions, currentSe
       return;
     }
     const coord=tasks.find(t=>t.role==="coordinator");
-    // Existing coordinator is a real persistent session. Going back to it is
-    // navigation only, not another create/proposal/inference call.
-    const pin=button("","boardCoordinator",()=>safeCall(()=>coord?openThread(coord.id):openCoordinator(id)));
-    pin.title="Chat principal que organiza as tarefas";
-    pin.disabled=Boolean(p.archived&&!coord);
-    const pinLabel=make("span","boardCoordinatorCopy");
-    pinLabel.append(make("strong","",coord?"Coordenador":"Criar coordenador"),make("small","",coord?"Conversa principal do projeto":"Organize as tarefas em uma conversa principal"));
-    pin.append(make("span","boardCoordinatorMark","◈"),pinLabel,make("span","boardCoordinatorArrow","›"));
-    if(coord?.id===currentSession())pin.classList.add("selected");
-    content.append(pin);
+    // Do not show another coordinator card in its own conversation. From a
+    // worker the control is real navigation to the already persisted session.
+    if(!coord||coord.id!==currentSession()){
+      const pin=button("","boardCoordinator",()=>safeCall(()=>coord?openThread(coord.id):openCoordinator(id)));
+      pin.title="Chat principal que organiza as tarefas";pin.disabled=Boolean(p.archived&&!coord);
+      const pinLabel=make("span","boardCoordinatorCopy");
+      pinLabel.append(make("strong","",coord?"Voltar ao coordenador":"Criar coordenador"),make("small","",coord?"Conversa principal do projeto":"Organize as tarefas em uma conversa principal"));
+      pin.append(make("span","boardCoordinatorMark","◇"),pinLabel,make("span","boardCoordinatorArrow","›"));content.append(pin);
+    }
     if(!boardData){content.append(make("p","boardEmpty","Carregando o quadro do projeto…"));return;}
     const prValid=pr=>typeof pr?.url==="string"&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(pr.url)&&/^\d+$/.test(String(pr.number));
     const prs=(boardData.pullRequests||[]).filter(prValid);
@@ -452,66 +471,90 @@ export function createProjectsView({doc = document, request, sessions, currentSe
       if(!items.length)return;
       const links=make("div","boardPrLinks"+(loose?" boardLooseLinks":""));
       for(const pr of items){
-        const link=make("a","boardPrLink","PR #"+pr.number+" ↗");
+        const verified=typeof pr.checkedAt==="string"&&Number.isFinite(Date.parse(pr.checkedAt))&&["OPEN","MERGED","CLOSED"].includes(pr.state);
+        const status=verified?pr.state.toLowerCase():"unknown";
+        const link=make("a","boardPrLink "+status);
         link.href=pr.url;link.target="_blank";link.rel="noopener noreferrer";
-        link.title="Pull request citado na conversa; status não conferido no GitHub";
+        const glyph=make("span","boardPrGlyph");
+        if(typeof doc.createElementNS==="function"){const svg=doc.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 20 20");svg.setAttribute("aria-hidden","true");const path=doc.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M6 5v10m0-5c6 0 8 1 8 5M6 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z");svg.append(path);glyph.append(svg);}else glyph.textContent="⑂";
+        link.append(glyph,make("span","","#"+pr.number));
+        const detail=verified?(status==="open"?(pr.isDraft?"Rascunho aberto":"Aberto"):status==="merged"?"Mesclado":"Fechado"):"Status não verificado";
+        link.title="PR #"+pr.number+" · "+detail;link.setAttribute("aria-label",link.title);
         links.append(link);
       }
       parent.append(links);
     };
-    const artValid=item=>typeof item?.name==="string"&&/^[A-Za-z0-9._-]{1,250}$/.test(item.name)&&item.name!=="."&&item.name!==".."&&
-      item.url==="/api/attachments/"+encodeURIComponent(item.name);
+    const artValid=item=>typeof item?.name==="string"&&/^[A-Za-z0-9._-]{1,250}$/.test(item.name)&&item.name!=="."&&item.name!==".."&&item.url==="/api/attachments/"+encodeURIComponent(item.name);
     const artifacts=(boardData.artifacts||[]).filter(artValid);
-    const artSection=make("section","boardArtifacts");
-    const artTitle=make("div","boardArtifactTitle");
-    artTitle.append(make("strong","","Artefatos"),make("span","",artifacts.length));artSection.append(artTitle);
-    const strip=make("div","boardArtifactStrip");
-    for(const item of artifacts){
-      const card=make("a","boardArtifact");card.href=item.url;card.target="_blank";card.rel="noopener noreferrer";card.title=item.name;
-      const ext=item.name.split(".").at(-1).toLowerCase();
-      const preview=make("span","boardArtifactPreview");
-      if(["png","jpg","jpeg","webp","gif","bmp"].includes(ext)){
-        const img=make("img","");img.src=item.url;img.alt="";img.loading="lazy";
-        img.onerror=()=>{preview.replaceChildren(make("span","",ext.toUpperCase()));};
-        preview.append(img);
-      }else preview.append(make("span","",ext===item.name.toLowerCase()?"ARQ":ext.slice(0,8).toUpperCase()));
-      const thread=tasks.find(t=>t.id===item.sessionId),when=shortDate(thread?.updatedAt);
-      const label=make("span","boardArtifactCopy");
-      label.append(make("strong","",item.name),make("small","",when?"Thread · "+when:"Anexo do projeto"));
-      card.append(preview,label);strip.append(card);
+    function appendArtifacts(parent,items,library=false){
+      if(!items.length)return;
+      const strip=make("div","boardArtifactStrip"+(library?" boardLibraryStrip":""));
+      for(const item of items){
+        const card=make("a","boardArtifact");card.href=item.url;card.target="_blank";card.rel="noopener noreferrer";card.title=item.name;
+        const ext=item.name.split(".").at(-1).toLowerCase(),preview=make("span","boardArtifactPreview");
+        if(["png","jpg","jpeg","webp","gif","bmp"].includes(ext)){
+          const img=make("img","");img.src=item.url;img.alt="";img.loading="lazy";
+          img.onerror=()=>{preview.replaceChildren(make("span","",ext.toUpperCase()));};preview.append(img);
+        }else preview.append(make("span","",ext===item.name.toLowerCase()?"ARQ":ext.slice(0,8).toUpperCase()));
+        const thread=tasks.find(t=>t.id===item.sessionId),label=make("span","boardArtifactCopy");
+        label.append(make("strong","",item.name),make("small","",library?(thread?.title||"Anexo do projeto"):"Arquivo da thread"));
+        card.append(preview,label);strip.append(card);
+      }
+      parent.append(strip);
     }
-    if(artifacts.length)artSection.append(strip);
-    else artSection.append(make("small","boardEmpty","Nenhum artefato neste projeto."));
-    appendPrs(artSection,prs.filter(pr=>!pr.sessionId||pr.sessionId===coord?.id||!tasks.some(t=>t.id===pr.sessionId)),true);
-    content.append(artSection);
-    const statusGroups=[["waiting","Aguardando você"],["running","Em andamento"],["idle","Sem atividade"],["completed","Concluídas"]];
+    if(boardTab==="artifacts"){
+      const library=make("section","boardArtifacts"),title=make("div","boardArtifactTitle");
+      title.append(make("strong","","Sua biblioteca · anexos do projeto"),make("span","",artifacts.length));library.append(title);
+      appendArtifacts(library,artifacts,true);
+      if(!artifacts.length)library.append(make("small","boardEmpty","Nenhum anexo neste projeto."));
+      content.append(library);return;
+    }
+    // Links/attachments without a thread reference remain reachable and are
+    // labelled as project artifacts; normal thread items appear beside that thread.
+    const orphanPrs=prs.filter(pr=>!pr.sessionId||pr.sessionId===coord?.id||!tasks.some(t=>t.id===pr.sessionId));
+    const orphanArtifacts=artifacts.filter(item=>!item.sessionId||item.sessionId===coord?.id||!tasks.some(t=>t.id===item.sessionId));
+    if(orphanPrs.length||orphanArtifacts.length){
+      const related=make("section","boardArtifacts");
+      related.append(make("div","boardArtifactTitle","Artefatos do coordenador / projeto"));
+      appendPrs(related,orphanPrs,true);appendArtifacts(related,orphanArtifacts,true);content.append(related);
+    }
+    const relativeTime=value=>{
+      const date=new Date(value||""),ms=date.getTime();if(!Number.isFinite(ms))return "";
+      const mins=Math.floor((Date.now()-ms)/60000);
+      if(mins>=0&&mins<60)return mins===0?"Agora":mins+" min";
+      if(mins>=60&&mins<1440)return Math.floor(mins/60)+" h";
+      return date.toLocaleDateString("pt-BR",{day:"2-digit",month:"short"});
+    };
+    const statusGroups=[["running","Trabalhando"],["idle","Sem atividade"],["waiting","Aguardando você"],["completed","Resolvidos"]];
     for(const [key,groupLabel] of statusGroups){
+      if(boardFilterActive&&!["running","waiting"].includes(key))continue;
       const matches=tasks.filter(t=>t.role!=="coordinator"&&t.status===key&&(!term||String(t.title||"").toLowerCase().includes(term)));
       const section=make("section","boardGroup");
       const expanded=Boolean(term)||!boardGroupCollapsed.has(key);
       const head=button("","boardGroupHead",()=>{
-        if(boardGroupCollapsed.has(key))boardGroupCollapsed.delete(key);else boardGroupCollapsed.add(key);
-        renderBoard();
+        if(boardGroupCollapsed.has(key))boardGroupCollapsed.delete(key);else boardGroupCollapsed.add(key);renderBoard();
       });
-      head.setAttribute("aria-expanded",String(expanded));
-      if(term)head.disabled=true; // Search shows all matching rows, regardless of saved collapse state.
+      head.setAttribute("aria-expanded",String(expanded));if(term)head.disabled=true;
       const headLabel=make("span","boardGroupLabel");
-      headLabel.append(make("span","boardGroupChevron",expanded?"⌄":"›"),make("strong","",groupLabel));
-      head.append(headLabel,make("span","boardGroupCount",matches.length));section.append(head);
+      headLabel.append(make("strong","",groupLabel),make("span","boardGroupCount","· "+matches.length),make("span","boardGroupChevron",expanded?"⌄":"›"));
+      head.append(headLabel);section.append(head);
       const body=make("div","boardGroupBody");body.hidden=!expanded;
       for(const t of matches){
         const row=make("div","boardThread"+(t.id===currentSession()?" selected":""));
         const link=button("","boardThreadLink",()=>safeCall(()=>openThread(t.id)));
-        const dot=make("span","boardStatus "+key),label=make("span","boardThreadCopy");
-        const date=new Date(t.updatedAt||"");const time=Number.isNaN(date.getTime())?"":date.toLocaleString("pt-BR",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
+        const dot=make("span","boardStatus "+key+(t.active&&key==="running"?" live":"")),label=make("span","boardThreadCopy");
+        const time=relativeTime(t.updatedAt);
         const detail=t.queued?"Proposta · revisar e disparar":t.preparing?"Encaminhando":t.billingBlocked?"Limite do provedor":t.active&&key==="waiting"?"Autorização ou pergunta pendente":t.active?"Execução ativa":t.interrupted?"Interrompida":t.runStatus==="failed"?"Execução com erro":key==="completed"?"Concluída":"Sem atividade";
-        label.append(make("strong","",t.title||"Conversa"),make("small","",detail+(time?" · "+time:"")));link.append(dot,label);row.append(link);
+        const title=make("span","boardThreadHeading");title.append(make("strong","",t.title||"Conversa"));
+        if(time){const stamp=make("time","boardThreadTime",time);stamp.title=t.updatedAt;title.append(stamp);}
+        label.append(title,make("small","",detail));link.append(dot,label);row.append(link);
         if(t.queued){
           const check=make("input","boardSelect");check.type="checkbox";check.checked=boardSelected.has(t.id);check.setAttribute("aria-label","Selecionar "+t.title);
           check.onchange=()=>{if(check.checked)boardSelected.add(t.id);else boardSelected.delete(t.id);renderBoard();};row.append(check);
           const details=make("details","boardPrompt");details.append(make("summary","","Ver instruções"),make("p","",t.pendingPrompt||""));row.append(details);
         }
-        appendPrs(row,prs.filter(pr=>pr.sessionId===t.id));
+        const linked=prs.filter(pr=>pr.sessionId===t.id),media=artifacts.filter(item=>item.sessionId===t.id);
+        if(linked.length||media.length){const extras=make("div","boardThreadExtras");appendPrs(extras,linked,true);appendArtifacts(extras,media);row.append(extras);}
         if(t.launchError)row.append(make("small","boardLaunchError",t.launchError));
         body.append(row);
       }
@@ -524,11 +567,72 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     $("projectBoardModel").textContent=boardData.model?boardData.model.provider+" · "+boardData.model.model+" · "+boardData.model.effort:"Modelo não confirmado";
 
   }
-  function render() { renderSidebar(); renderContext(); renderPage(); renderBoard(); refreshBoard().catch(()=>{}); }
+  function updateNavButtons(){
+    $("shellHistoryBack").disabled=navIndex<=0;$("shellHistoryNext").disabled=navIndex<0||navIndex>=navHistory.length-1;
+  }
+  function rememberNav(){
+    if(!navReplay){
+      const entry=pageOpen?{kind:"project",id:detail===undefined?null:detail,directory:detail===undefined}:
+        currentSession()?{kind:"session",id:currentSession()}:null;
+      if(entry&&JSON.stringify(navHistory[navIndex])!==JSON.stringify(entry)){
+        navHistory.splice(navIndex+1);navHistory.push(entry);if(navHistory.length>50)navHistory.shift();navIndex=navHistory.length-1;
+      }
+    }
+    updateNavButtons();
+  }
+  async function moveNav(delta){
+    if(navReplay)return;
+    const next=navIndex+delta,entry=navHistory[next];
+    if(!entry)return;
+    if(entry.kind==="session"&&!sessions().some(s=>s.id===entry.id))return;
+    navReplay=true;try{
+      if(entry.kind==="session")await openThread(entry.id);
+      else if(entry.directory)await openDirectory();
+      else await openProject(entry.id);
+      navIndex=next;
+    }finally{navReplay=false;updateNavButtons();}
+  }
+  function bindResize(){
+    const layout=main?.parentElement,sidebar=$("shellSidebar"),board=$("projectBoard");
+    let drag=null;
+    const update=(kind,clientX)=>{
+      if(!layout?.style||!main?.style)return;
+      const total=layout.getBoundingClientRect().width,mainRect=main.getBoundingClientRect();
+      if(kind==="sidebar"){
+        const width=Math.round(Math.max(220,Math.min(total*.42,clientX-layout.getBoundingClientRect().left)));
+        layout.style.setProperty("--shell-nav-width",width+"px");
+      }else{
+        const width=Math.round(Math.max(315,Math.min(mainRect.width*.66,mainRect.right-clientX)));
+        boardWide=false;main.classList.remove("projectBoardWide");main.style.setProperty("--project-board-width",width+"px");
+        $("projectBoardExpand").setAttribute("aria-pressed","false");
+      }
+    };
+    for(const [element,kind] of [[$("shellSidebarResize"),"sidebar"],[$("projectBoardResize"),"board"]]){
+      element.onpointerdown=event=>{
+        if(event.button!==0||!layout?.style)return;
+        drag={kind};element.setPointerCapture?.(event.pointerId);event.preventDefault();layout.classList.add("shellDragging");
+      };
+      element.onkeydown=event=>{
+        if(!["ArrowLeft","ArrowRight"].includes(event.key)||!layout?.style)return;
+        const side=kind==="sidebar"?sidebar.getBoundingClientRect().right:board.getBoundingClientRect().left;
+        update(kind,side+(event.key==="ArrowRight"?24:-24));event.preventDefault();
+      };
+    }
+    doc.addEventListener("pointermove",event=>{if(drag)update(drag.kind,event.clientX);});
+    const stop=()=>{drag=null;layout?.classList.remove("shellDragging");};
+    doc.addEventListener("pointerup",stop);doc.addEventListener("pointercancel",stop);
+  }
+  function render() { renderSidebar(); renderContext(); renderPage(); renderBoard(); rememberNav(); refreshBoard().catch(()=>{}); }
   if($("projectBoard")){
     $("projectBoardToggle").onclick=()=>{boardClosed=!boardClosed;boardNext=0;render();};
     $("projectBoardClose").onclick=()=>{boardClosed=true;render();};
-    $("projectBoardNavToggle").onclick=()=>{boardNavOpen=!boardNavOpen;renderBoard();};
+    $("projectBoardNavToggle").onclick=()=>{boardNavOpen=true;renderBoard();};
+    $("shellSidebarClose").onclick=()=>{boardNavOpen=false;renderBoard();};
+    $("shellSearchBtn").onclick=()=>{const wrap=$("shellSearchWrap");wrap.hidden=!wrap.hidden;$("shellSearchBtn").setAttribute("aria-expanded",String(!wrap.hidden));if(wrap.hidden){$("sessionSearch").value="";renderSidebar();}else $("sessionSearch").focus();};
+    $("shellHistoryBack").onclick=()=>safeCall(()=>moveNav(-1));$("shellHistoryNext").onclick=()=>safeCall(()=>moveNav(1));
+    $("projectLibraryBtn").onclick=()=>{if(!currentProjectId()||!find(currentProjectId()))return;boardClosed=false;boardTab="artifacts";render();refreshBoard(true).catch(()=>{});};
+    $("projectBoardFilter").onclick=()=>{boardFilterActive=!boardFilterActive;renderBoard();};
+    bindResize();
     $("projectBoardExpand").onclick=()=>{boardWide=!boardWide;renderBoard();};
     $("projectFocusSettings").onclick=()=>$("settingsBtn")?.click();
     $("projectBoardThreadsTab").onclick=()=>{boardTab="threads";renderBoard();};
