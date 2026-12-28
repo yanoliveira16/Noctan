@@ -55,6 +55,17 @@ export function createNoctanMcpServer({
         });
       },
     },
+    noctan_projects: {
+      tool: {
+        name: "noctan_projects",
+        description: "Lista os projetos do Noctan para escolher um ID exato antes de delegar. Retorna somente nome, ID, repositório, workspace efetivo e status de arquivo; não envia tarefas.",
+        inputSchema: { type: "object", properties: {} },
+      },
+      async run() {
+        const items=await noctan("/api/projects");
+        return JSON.stringify(items.map(p=>({id:p.id,name:p.name,repo:p.repo||null,workspace:p.effectiveWorkspace||null,archived:Boolean(p.archived)})));
+      },
+    },
     handoff_to_noctan: {
       tool: {
         name: "handoff_to_noctan",
@@ -66,11 +77,12 @@ export function createNoctanMcpServer({
             prompt: { description: "Tarefa completa para o Noctan" },
             title: { description: "Título curto opcional" },
             requestId: { type: "string", description: "Identificador idempotente opcional" },
+            projectId: { type: "string", description: "ID exato do projeto, obtido por noctan_projects. Omita para uma tarefa sem projeto; nunca adivinhe pelo título." },
           },
           required: ["prompt"],
         },
       },
-      async run({ prompt, title, requestId }) {
+      async run({ prompt, title, requestId, projectId }) {
         prompt = normalizeExternalText(prompt);
         title = normalizeExternalText(title);
         if (!prompt || prompt.length > 40000) throw new Error("Tarefa vazia ou muito longa.");
@@ -80,11 +92,12 @@ export function createNoctanMcpServer({
             prompt,
             title,
             requestId,
+            ...(projectId===undefined?{}:{projectId}),
             source: "ChatGPT via Noctan Tunnel",
           }),
         });
         if (!handoff.openedInDesktop && openLocalUrl) openLocalUrl(handoff.url);
-        return `Tarefa entregue ao Noctan. Sessão: ${handoff.sessionId}${handoff.duplicate ? " (requisição já recebida)" : ""}`;
+        return `Tarefa entregue ao Noctan. Sessão: ${handoff.sessionId}${handoff.projectId ? " | Projeto: "+handoff.projectId : ""}${handoff.duplicate ? " (requisição já recebida)" : ""}`;
       },
     },
   };
