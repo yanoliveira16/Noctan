@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createRelayCoordinatorInbox } from "./agent-relay-hosted.mjs";
@@ -28,7 +28,9 @@ export function proveHostedDirectMessage(raw,binding,expected) {
   const matches=raw.messages.filter(m=>m?.message_id===expected.messageId&&m?.delivery_id===expected.deliveryId);
   check(matches.length===1,"relay-nonce-unverified");
   const m=matches[0];
-  check(rawDM(m)&&m.sender_id===expected.senderId&&m.sender===expected.senderName&&m.text===expected.marker,
+  // A nonce alone cannot prove a generic kind also distinguishes channel posts.
+  // Accept only an explicitly direct-message discriminator, observed on that nonce.
+  check(rawDM(m)&&/^(dm|direct[_-]message)$/.test(m.kind)&&m.sender_id===expected.senderId&&m.sender===expected.senderName&&m.text===expected.marker,
     "relay-nonce-unverified");
   return {version:1,workspaceId:binding.workspaceId,agentId:binding.agentId,agentName:binding.agentName,
     directKind:m.kind,directTopLevel:true,directProof:true};
@@ -47,7 +49,7 @@ export function proveHostedAcknowledgement(raw,binding,directProof,expectedId) {
 
 export function createVerifiedHostedWireAdapter(proof,binding) {
   check(bindingOK(binding)&&same(proof,binding)&&proof?.version===1&&proof.directProof===true&&
-    proof.directTopLevel===true&&id(proof.directKind)&&proof.ackProof===true&&
+    proof.directTopLevel===true&&id(proof.directKind)&&/^(dm|direct[_-]message)$/.test(proof.directKind)&&proof.ackProof===true&&
     ["id-string","delivery-id-object"].includes(proof.ackFormat),"relay-wire-unverified");
   const bound={workspaceId:binding.workspaceId,agentId:binding.agentId,agentName:binding.agentName};
   return {
@@ -126,4 +128,122 @@ export function createScopedHostedReceiver({connector,proof,binding,getConsent,s
   const getConfig=async()=>validateRelayInboxConsent(await getConsent(),transport.identity());
   return createRelayCoordinatorInbox({transport,store,getConfig,resolveCoordinator,appendNotice,
     intervalMs:60000,now,setTimer,clearTimer});
+}
+
+const bindingFromStatus=s=>({state:s?.status==="connected"&&s.identityState==="verified"?"verified":"unverified",
+  workspaceId:s?.workspaceId,agentId:s?.agentId,agentName:s?.agentName,inboxAvailable:s?.inboxAvailable===true});
+const routeFor=({senderId,senderName,projectId})=>{
+  check(id(senderId)&&name(senderName)&&id(projectId),"relay-route-invalid");
+  return {senderId,senderName,projectId,sessionId:"project-coordinator-"+projectId};
+};
+// Separate local config file (no secret, marker, message body or receipt ID).
+// Only the host invokes these methods from the strict local UI route.
+export function createHostedInboxManager({connector,settingsStore,ledgerStore,resolveCoordinator,appendNotice,
+  now,setTimer,clearTimer}) {
+  let value=null,worker=null,epoch=0,queue=Promise.resolve(),loaded=false,phase="not-configured";
+  const binding=()=>bindingFromStatus(connector.status());
+  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
+  const valid=()=>validateRelayInboxConsent(value?.policy,binding());
+  const validProof=()=>{try{createVerifiedHostedWireAdapter(value?.proof,binding());return value.proof;}catch{return null;}};
+  const snapshot=()=>{let p=valid(), stats=worker?.status();
+    const active=Boolean(p&&worker&&stats?.state==="polling");
+    return {state:active?"polling":stats?.state==="paused-error"?"paused-error":!p?"not-configured":phase,
+      pollingActive:active,proofReady:Boolean(p&&validProof()),intervalSeconds:60,
+      routes:p?.routes?.map(({senderId,senderName,projectId,sessionId})=>({senderId,senderName,projectId,sessionId}))||[],
+      ...(stats?.code?{code:stats.code}:{}),...(stats?.lastCheck?{lastCheck:stats.lastCheck}:{})};
+  };
+  async function load() {
+    if(loaded)return;
+    loaded=true;
+    try{const raw=await settingsStore.load();value=raw?JSON.parse(raw):null;}
+    catch{value=null;phase="not-configured";}
+  }
+  function halt() {
+    epoch++;const old=worker;worker=null;phase="not-configured";
+    return old?.stop()||Promise.resolve();
+  }
+  async function save(next) {await settingsStore.save(JSON.stringify(next));value=next;}
+  async function resolveRoute(route) {
+    const t=await resolveCoordinator(route.projectId,route.sessionId);
+    check(t?.id===route.sessionId&&t.projectId===route.projectId&&t.projectRole==="coordinator"&&
+      t.workspaceConnected===true&&t.archived!==true,"relay-coordinator-unavailable");
+  }
+  function start() {
+    const b=binding(), p=valid();
+    if(!p||!value?.proof){phase="not-configured";return snapshot();}
+    try{
+      const e=epoch;
+      worker=createScopedHostedReceiver({connector,proof:value.proof,binding:b,
+        getConsent:async()=>epoch===e?value?.policy:null,store:ledgerStore,resolveCoordinator,
+        appendNotice:n=>appendNotice(n,async()=>epoch===e?valid():null),now,setTimer,clearTimer});
+      phase="configured";worker.start();
+    }catch{worker=null;phase="not-configured";}
+    return snapshot();
+  }
+  async function updateRoute(input,{calibrate=false}={}) {
+    check(input?.userOptIn===true,"relay-consent-required");
+    const stopped=halt(), e=epoch;
+    return serial(async()=>{
+      await stopped;await load();check(epoch===e,"relay-consent-revoked");
+      const b=binding(), route=routeFor(input);
+      check(bindingOK(b)&&route.senderId!==b.agentId,"relay-identity-unverified");
+      const prior=valid();
+      // Existing routes may remain but changing any consent invalidates in-flight
+      // operations. Duplicate sender-project mapping must be explicitly revoked first.
+      const previous=prior?.routes||[];
+      const duplicate=previous.find(r=>r.senderId===route.senderId);
+      check(!duplicate||duplicate.projectId===route.projectId,"relay-route-ambiguous");
+      const policy={enabled:true,userOptIn:true,replyMode:"notes-only",...b,revision:randomUUID(),
+        routes:[...previous.filter(r=>r.senderId!==route.senderId),route]};
+      check(validateRelayInboxConsent(policy,b),"relay-route-invalid");
+      let proof=prior&&validProof(), directProof=null, calibratedReceipt=null;
+      // Obtain owned sender proof from current authenticated roster; never trust
+      // the caller's sender name or id alone.
+      const t=connector.hostedInboxTransport((raw,expectedBinding)=>{
+        directProof=proveHostedDirectMessage(raw,expectedBinding,{verifiedSender:true,directTopLevel:true,
+          messageId:input.messageId,deliveryId:input.deliveryId,senderId:route.senderId,senderName:route.senderName,marker:input.marker});
+        const m=raw.messages.find(x=>x.message_id===input.messageId&&x.delivery_id===input.deliveryId);
+        return {binding:expectedBinding,deliveries:[{deliveryId:m.delivery_id,messageId:m.message_id,senderId:m.sender_id,
+          senderName:m.sender,workspaceId:b.workspaceId,recipientId:b.agentId,kind:"dm",replyTo:null,text:m.text}]};
+      },(raw,expectedBinding,ids)=>{
+        calibratedReceipt=proveHostedAcknowledgement(raw,expectedBinding,directProof,ids[0]);return true;
+      });
+      check(await t.verifyOwnedSender(route,b),"relay-sender-unverified");
+      check(epoch===e&&same(binding(),b),"relay-consent-revoked");
+      await resolveRoute(route);
+      if(!proof?.ackProof){
+        check(calibrate&&input.authorizeNonceAck===true,"relay-calibration-required");
+        check(epoch===e&&same(binding(),b),"relay-consent-revoked");
+        // Read without ACK, only inspect exact test nonce.
+        const page=await t.read(b), d=page.deliveries[0];
+        check(epoch===e&&same(binding(),b)&&page.deliveries.length===1,"relay-consent-revoked");
+        const key=createHash("sha256").update(JSON.stringify([b.workspaceId,b.agentId,d.messageId])).digest("hex");
+        const readPolicy=async()=>epoch===e&&same(binding(),b)?validateRelayInboxConsent(policy,b):null;
+        const receipt=await appendNotice({deliveryKey:key,projectId:route.projectId,sessionId:route.sessionId,
+          senderId:d.senderId,senderName:d.senderName,messageId:d.messageId,text:d.text,replyTo:null,
+          revision:policy.revision,kind:"relay-notice",untrusted:true},readPolicy);
+        check(receipt?.durable===true,"relay-coordinator-unavailable");
+        // Calibration ACK is authorized only for this exact user-approved nonce
+        // after successful durable note. No retry if receipt shape differs.
+        check(epoch===e&&same(binding(),b),"relay-consent-revoked");
+        const ack=await t.acknowledge(b,[d.deliveryId]);
+        check(ack?.accepted===true&&calibratedReceipt?.ackProof,"relay-ack-unverified");
+        proof=calibratedReceipt;
+      }
+      check(epoch===e&&same(binding(),b),"relay-consent-revoked");
+      createVerifiedHostedWireAdapter(proof,b);
+      await save({version:1,policy,proof});
+      // A concurrent stop invalidates consent even if the async disk write was
+      // already running; queued disable persists the revoked state afterwards.
+      if(epoch!==e){phase="not-configured";return snapshot();}
+      return start();
+    });
+  }
+  return {
+    status:snapshot,
+    async restore(){return serial(async()=>{await load();if(!worker)start();return snapshot();});},
+    configure(input){return updateRoute(input,{calibrate:true});},
+    disable(){const stopped=halt();return serial(async()=>{await stopped;await load();value=null;await save(null);return snapshot();});},
+    stop(){return halt();}
+  };
 }
