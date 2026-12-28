@@ -273,7 +273,9 @@
           <div class="connectorHeading"><div class="connectorMark" aria-hidden="true">↔</div><div><h3 id="relayTitle">Agent Relay</h3><span class="hint">Mensagens entre agentes</span></div><span id="relayStatus" class="connectorBadge" data-status="unknown" role="status" aria-live="polite">Verificando</span></div>
           <p>Coloque o Noctan no mesmo workspace dos seus outros agentes. Conecte sua conta pelo OAuth oficial do Agent Relay e confira o workspace e o nome do agente antes de aprovar no navegador.</p>
           <p id="relayDetails" class="hint" aria-live="polite">Aguarde a consulta ao serviço local.</p>
-          <p class="connectorNote">Você pode trocar mensagens manualmente pelo chat quando conectado. Recebimento e despertar automáticos ainda não estão disponíveis nesta integração.</p>
+          <p id="relayIdentity" class="connectorNote" hidden></p>
+          <p class="connectorNote">A recepção automática permanece desligada até validar uma mensagem real. O diagnóstico lê uma vez a estrutura da caixa, sem mostrar o conteúdo nem reconhecer mensagens.</p>
+          <button id="relayDiagnostic" class="ghost" type="button" hidden>Diagnosticar caixa de entrada (sem ACK)</button><pre id="relayDiagnosticOutput" class="connectorNote" style="white-space:pre-wrap;max-height:220px;overflow:auto" hidden></pre>
           <a id="relayAuthorization" class="connectorAuthorization" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Continuar autorização no navegador ↗</a>
           <div class="actions connectorActions"><button id="relayRefresh" class="ghost" type="button">Atualizar status</button><button id="relayDisconnect" class="ghost" type="button" hidden>Desconectar</button><button id="relayConnect" class="primary" type="button" disabled>Conectar</button></div>
         </article>

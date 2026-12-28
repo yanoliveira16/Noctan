@@ -39,7 +39,49 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
   const open = $('connectorsBtn'), close = $('closeConnectors');
   const refreshButton = $('relayRefresh'), connectButton = $('relayConnect'), disconnectButton = $('relayDisconnect');
   const authorization = $('relayAuthorization'), badge = $('relayStatus'), details = $('relayDetails');
+  const identityDetails=$('relayIdentity'), diagButton=$('relayDiagnostic'), diagOutput=$('relayDiagnosticOutput');
+  let identity=null;
   let timer = null, busy = false, version = 0, status = 'unknown', warning = null;
+  function renderIdentity(data) {
+    const valid=value=>typeof value==='string'&&value.length>0&&value.length<=512&&/^[A-Za-z0-9_.:@-]+$/.test(value);
+    identity=data?.identityState==='verified'&&valid(data.agentName)&&valid(data.agentAddress)?data:null;
+    if(identityDetails) {
+      identityDetails.hidden=status!=='connected';
+      identityDetails.textContent=identity
+        ? 'Agente: '+identity.agentName+' · Endereço: '+identity.agentAddress+'. Recepção automática desligada.'
+        : 'OAuth conectado; o registro do agente ainda não foi verificado. Sem recepção automática.';
+    }
+    if(diagButton){diagButton.hidden=!(status==='connected'&&identity?.inboxAvailable===true);diagButton.disabled=busy;}
+    if(diagOutput){diagOutput.hidden=true;diagOutput.textContent='';}
+  }
+  const shapeKeys=new Set(("type properties required items additionalProperties enum agent agent_id agentId agent_name agentName address workspace workspace_id workspaceId recipient recipient_id recipientId recipient_agent_id sender sender_id senderId sender_agent_id from from_agent_id fromAgentId to to_agent_id delivery delivery_id deliveryId deliveries message message_id messageId messages content body text reply_to replyTo thread_id conversation_id channel channel_id kind status unread acknowledged acknowledge limit cursor next_cursor polling_active data result results events event_id eventId nextSteps trusted allowed reply_mode").split(" "));
+  // Render only a bounded schema tree; never raw result strings/values.
+  function shape(value,depth=0) {
+    if(!value||!['null','array','object','string','number','boolean','undefined'].includes(value.type)||depth>5)return null;
+    const out={type:value.type};
+    if(Array.isArray(value.fields))out.fields=value.fields.slice(0,32)
+      .filter(f=>shapeKeys.has(f?.key))
+      .map(f=>({key:f.key,shape:shape(f.shape,depth+1)}));
+    if(Array.isArray(value.samples))out.samples=value.samples.slice(0,3).map(v=>shape(v,depth+1));
+    if(Number.isInteger(value.otherFields)&&value.otherFields>=0)out.otherFields=value.otherFields;
+    return out;
+  }
+  async function diagnose() {
+    if(busy||panel.hidden||status!=='connected'||identity?.inboxAvailable!==true)return;
+    const v=++version;busy=true;
+    if(diagButton)diagButton.disabled=true;
+    connectButton.disabled=disconnectButton.disabled=refreshButton.disabled=true;
+    try {
+      const result=await api('inbox-diagnostic','POST');
+      if(v!==version||panel.hidden)return;
+      if(result.status!=='observed-shape-only'||result.acknowledged!==false)throw Error('unverified');
+      if(diagOutput){diagOutput.hidden=false;diagOutput.textContent='Estrutura observada (sem valores, sem ACK):\n'+JSON.stringify({input:shape(result.input),output:shape(result.output)},null,2);}
+    } catch {
+      if(v===version&&!panel.hidden&&diagOutput){diagOutput.hidden=false;diagOutput.textContent='Não foi possível verificar a estrutura da caixa de entrada. Nenhuma recepção automática foi habilitada.';}
+    } finally {
+      if(v===version){busy=false;connectButton.disabled=disconnectButton.disabled=refreshButton.disabled=false;if(diagButton)diagButton.disabled=false;}
+    }
+  }
   function clearAuthorization() {
     authorization.hidden = true;
     authorization.removeAttribute('href');
@@ -86,9 +128,11 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
         try { openExternal(url); } catch {}
       }
       paint(next, null, code);
+      renderIdentity(answer);
     } catch {
       if (v === version && !panel.hidden) {
         paint('error', warning ? null : 'O serviço local do conector não respondeu. Atualize o status e tente novamente.', warning);
+        renderIdentity(null);
       }
     } finally {
       if (v === version) {
@@ -96,6 +140,7 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
         if (!panel.hidden) {
           // Don't overwrite the actionable error detail set above.
           connectButton.disabled = disconnectButton.disabled = refreshButton.disabled = false;
+          if(diagButton)diagButton.disabled=false;
         }
       }
     }
@@ -107,6 +152,7 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     clearAuthorization();
     stopPolling();
     panel.hidden = true;
+    renderIdentity(null);
     open.setAttribute('aria-expanded', 'false');
     open.focus();
   }
@@ -115,6 +161,7 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     panel.hidden = false;
     open.setAttribute('aria-expanded', 'true');
     paint('unknown', null, warning);
+    renderIdentity(null);
     close.focus();
     void update();
     stopPolling();
@@ -129,19 +176,20 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
   refreshButton.onclick = () => update();
   connectButton.onclick = () => update('connect');
   disconnectButton.onclick = () => update('disconnect');
+  if(diagButton)diagButton.onclick=diagnose;
   panel.addEventListener('click', (event) => { if (event.target === panel) hide(); });
   doc.addEventListener('keydown', (event) => {
     if (panel.hidden) return;
     if (event.key === 'Escape') { event.preventDefault(); hide(); }
     if (event.key === 'Tab') {
-      const focusable = [close, connectButton, disconnectButton, refreshButton, authorization].filter(x => !x.hidden && !x.disabled);
+      const focusable = [close, connectButton, disconnectButton, refreshButton, authorization, diagButton].filter(x => x && !x.hidden && !x.disabled);
       const first = focusable[0], last = focusable.at(-1);
       if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first?.focus(); }
     }
   }, true);
   paint('unknown');
-  return { show, hide, update };
+  return { show, hide, update, diagnose };
 }
 
 if (typeof document !== 'undefined') createConnectorsView();

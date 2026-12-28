@@ -48,6 +48,8 @@
       "openai-provider.mjs",
       "openai-model-catalog.mjs",
       "agent-relay-connector.mjs",
+      "agent-relay-hosted.mjs",
+      "relay-coordinator-notice.mjs",
       "mcp-client.mjs",
       "tunnel-manager.mjs",
       "noctan-tunnel-profile.mjs",

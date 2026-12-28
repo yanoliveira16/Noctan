@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mjs";
 import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
+import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
 import { embeddedPcControllerDefinition, withEmbeddedPcController } from "./embedded-pc-controller.mjs";
@@ -185,7 +186,7 @@ function normalizeChromeCommand(value) {
 
 function isNoisyAgentCrashMessage(message) {
   const text = String(message?.text || "");
-  return message?.role === "system" && (
+  return !isRelayNotice(message) && message?.role === "system" && (
     /Claude Code process exited with code 3/.test(text) ||
     /Bun has crashed/.test(text) ||
     /Segmentation fault at address/.test(text)
@@ -225,10 +226,14 @@ function sameMessageSnapshot(a, b) {
 }
 function mergeMessageLists(...lists) {
   const merged = [];
-  const byTime = new Map();
+  const byTime = new Map(), relayKeys=new Set();
   for (const list of lists) {
     for (const msg of list || []) {
       if (!msg || isNoisyAgentCrashMessage(msg)) continue;
+      if(isRelayNotice(msg)&&msg.relayDeliveryKey){
+        if(relayKeys.has(msg.relayDeliveryKey))continue;
+        relayKeys.add(msg.relayDeliveryKey);merged.push(msg);continue;
+      }
       const bucketKey = JSON.stringify([msg.role, msg.at || ""]);
       const bucket = byTime.get(bucketKey) || [];
       const index = bucket.find((i) => sameMessageSnapshot(merged[i], msg));
@@ -744,6 +749,7 @@ function lastRunEndedWithBillingError(session) {
   const messages = Array.isArray(session?.messages) ? session.messages : [];
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
+    if (isRelayNotice(message)) continue;
     if (message?.role === "user") return false;
     if (message?.role === "system") return BILLING_ERROR_PATTERN.test(String(message.text || ""));
   }
@@ -889,7 +895,7 @@ async function runAgent(req, res) {
   s.pendingPrompt = null;
   const replayingEdit = editReplayIndex !== null && s.messages?.[editReplayIndex]?.role === "user";
   const malformedImageSession = (s.messages || []).slice(-30).some((m) =>
-    typeof m?.text === "string" && m.text.includes("an image in the conversation could not be processed")
+    !isRelayNotice(m) && typeof m?.text === "string" && m.text.includes("an image in the conversation could not be processed")
   );
   if (malformedImageSession) delete s.claudeSessionId;
   const historyBeforeCurrent = (replayingEdit ? s.messages.slice(0, editReplayIndex) : [...(s.messages || [])])
@@ -1423,7 +1429,50 @@ function serializeProjectChange(fn) {
 function syncProjectSessions() {
   return loadJson(SESSIONS,{}).then(d=>{sessions=withoutDeletedSessions(mergeSessions(sessions,d));});
 }
-async function persistProposals(projectIdValue,parentId,input,expectedRevision) {
+// Future receiver calls this internal sink only after wire validation and local opt-in.
+ // No public route writes a relay notice or starts a model. The current release keeps polling OFF.
+ async function appendCoordinatorRelayNotice(notice,readPolicy) {
+   if(typeof readPolicy!=="function")return {durable:false};
+   return serializeProjectChange(async()=>{
+     await mkdir(dirname(SESSIONS),{recursive:true});
+     const lock=await takeSessionsLock();
+     const fs=await import("node:fs/promises");
+     let tmp=null,reserved=false;
+     try {
+       const policy=await readPolicy(), binding=agentRelay.status();
+       if(binding.status!=="connected"||binding.identityState!=="verified"||binding.agentId!==policy?.agentId||
+          binding.workspaceId!==policy?.workspaceId||binding.agentName!==policy?.agentName||
+          deletedSessions[notice?.sessionId]||active.has(notice?.sessionId)||projectStarting.has(notice?.sessionId))
+         return {durable:false};
+       const project=await selectedProject(projects,notice.projectId);
+       await requireHandoffWorkspace(project);
+       const latest=withoutDeletedSessions(mergeSessions(await loadJson(SESSIONS,{}),sessions));
+       const session=latest[notice.sessionId];
+       const current=await readPolicy(), after=agentRelay.status();
+       if(current?.revision!==policy.revision||after.status!=="connected"||after.agentId!==policy.agentId||
+          after.workspaceId!==policy.workspaceId||after.agentName!==policy.agentName||
+          active.has(notice.sessionId)||projectStarting.has(notice.sessionId))return {durable:false};
+       const staged=stageCoordinatorRelayNotice({project,session,policy:current,notice,now:new Date().toISOString()});
+       if(!staged.durable)return {durable:false};
+       if(staged.duplicate)return {durable:true};
+       latest[notice.sessionId]=staged.session;
+       projectStarting.add(notice.sessionId);reserved=true;
+       // Single locked transaction includes dedup marker and note; no copy-overwrite
+       // fallback that could truncate the existing session file on failure.
+       tmp=SESSIONS+".relay-"+randomUUID();
+       const handle=await fs.open(tmp,"wx",0o600);
+       try {await handle.writeFile(JSON.stringify(latest,null,2));await handle.sync();} finally {await handle.close();}
+       await fs.rename(tmp,SESSIONS);
+       tmp=null;sessions=latest;
+       return {durable:true};
+     } finally {
+       if(tmp)await fs.rm(tmp,{force:true}).catch(()=>{});
+       if(reserved)projectStarting.delete(notice.sessionId);
+       await fs.rm(lock,{recursive:true,force:true});
+     }
+   });
+ }
+ async function persistProposals(projectIdValue,parentId,input,expectedRevision) {
   return serializeProjectChange(async()=>{
     const project=await selectedProject(projects,projectIdValue);
     if(expectedRevision!==undefined&&project.updatedAt!==expectedRevision)throw new ProjectError(409,"O contexto do projeto mudou. Peça novas propostas no coordenador.");
@@ -1457,7 +1506,7 @@ async function launchProjectTask(session,authorization) {
     }).catch(()=>{});
   } finally {projectLaunching.delete(id);}
 }
-function projectBoardOptions(){return {running:new Set(active.keys()),waiting:new Set([...approvals.values()].map(a=>a.sessionId)),launching:projectLaunching,billing:new Set(Object.values(sessions).filter(s=>lastRunEndedWithBillingError(s)||((s.messages||[]).at(-1)?.role==="system"&&/rate.limit|insufficient.quota|quota exceeded|usage limit/i.test(String((s.messages||[]).at(-1)?.text)))).map(s=>s.id))};}
+function projectBoardOptions(){return {running:new Set(active.keys()),waiting:new Set([...approvals.values()].map(a=>a.sessionId)),launching:projectLaunching,billing:new Set(Object.values(sessions).filter(s=>lastRunEndedWithBillingError(s)||((s.messages||[]).filter(m=>!isRelayNotice(m)).at(-1)?.role==="system"&&/rate.limit|insufficient.quota|quota exceeded|usage limit/i.test(String((s.messages||[]).filter(m=>!isRelayNotice(m)).at(-1)?.text)))).map(s=>s.id))};}
 async function handleProjectBoard(req,res,id,action) {
   if(req.method==="GET"&&action==="board") {
     const project=await selectedProject(projects,id,{allowArchived:true});
@@ -1735,6 +1784,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === "GET" && path === "/api/connectors/agent-relay/status") return json(res, 200, agentRelay.status());
       if (req.method === "POST") {
+        if(path==="/api/connectors/agent-relay/inbox-diagnostic"){
+          if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Diagnóstico apenas na interface local."});
+          try {return json(res,200,await agentRelay.inspectInbox());}catch{return json(res,409,{error:"Diagnóstico da caixa indisponível."});}
+        }
         if (path === "/api/connectors/agent-relay/connect") return json(res, 200, await agentRelay.connect());
         if (path === "/api/connectors/agent-relay/disconnect") return json(res, 200, await agentRelay.disconnect());
       }

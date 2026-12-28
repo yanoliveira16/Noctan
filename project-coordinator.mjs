@@ -73,6 +73,7 @@ export function projectBoard(project,sessions,{running=new Set(),waiting=new Set
   const threads=children.map(s=>{
     const messages=(s.messages||[]).filter(m=>m&&typeof s.projectAssignedAt==="string"&&typeof m.at==="string"&&m.at>=s.projectAssignedAt);
     for(const m of messages){
+      if(m.kind==="relay-notice")continue;
       // Links apenas mencionados na conversa (não são status verificado do GitHub).
       for(const match of String(m.text||"").matchAll(/https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)\b/gi)) if(repo && match[1].toLowerCase()===repo){
         const url="https://github.com/"+match[1]+"/pull/"+match[2]; if(!links.has(url))links.set(url,{url,number:match[2],sessionId:s.id});
