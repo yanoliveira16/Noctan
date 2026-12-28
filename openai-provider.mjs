@@ -11,6 +11,7 @@ export async function runOpenAI({
   instructions,
   mcpConfigPaths = [],
   mcpServers = {},
+  localTools = [],
   signal,
   allowTools = true,
   approve,
@@ -20,8 +21,9 @@ export async function runOpenAI({
   const mcp = allowTools
     ? await connectMcpTools(mcpConfigPaths, mcpServers)
     : { tools: [], call: async () => "", close: async () => {} };
+  const local = new Map(allowTools ? localTools.map(t=>[t.name,t]) : []);
   const tools = allowTools
-    ? [{ type: "web_search" }, ...mcp.tools]
+    ? [{ type: "web_search" }, ...mcp.tools.filter(t=>!local.has(t.name)), ...[...local.values()].map(t=>({type:"function",name:t.name,description:t.description,parameters:t.parameters,strict:false}))]
     : [];
   const content = [{ type: "input_text", text: prompt }];
   for (const item of attachments) {
@@ -64,11 +66,13 @@ export async function runOpenAI({
           args = JSON.parse(call.arguments || "{}");
         } catch {}
         onTool?.(call.name, args);
-        const allowed = await approve(call.name, args);
+        // Scoped tools only persist proposed tasks. They do not execute them.
+        const proposed = local.get(call.name);
+        const allowed = proposed ? !signal?.aborted : await approve(call.name, args);
         let output = "Negado pelo usuário.";
         if (allowed) {
           try {
-            output = await mcp.call(call.name, args);
+            output = proposed ? JSON.stringify(await proposed.call(args)) : await mcp.call(call.name, args);
             imageEvidence.push(output);
           } catch (error) {
             output = `Erro da ferramenta: ${error.message}`;
