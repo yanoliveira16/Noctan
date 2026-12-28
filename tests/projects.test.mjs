@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createProjectStore, normalizeProjectRepo, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, providerProjectKey, sharedProjectExcerpts, projectSystemInstructions, projectPrompt, ProjectError } from "../projects.mjs";
+import { createProjectStore, normalizeProjectRepo, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, requireHandoffWorkspace, providerProjectKey, projectVisibleHistory, rebuildOpenAIProjectPrompt, sharedProjectExcerpts, projectSystemInstructions, projectPrompt, ProjectError } from "../projects.mjs";
 import { handoffFingerprint } from "../external-handoff.mjs";
 
 function memoryDisk() {
@@ -127,7 +127,7 @@ test("entry point uses authoritative project, bounded shared context and project
   assert.match(run,/authoritativeProjectId\(sessions\[id\],body.projectId,Object.hasOwn\(body,"projectId"\)\)/);
   assert.match(run,/selectedProject\(projects,requestedProjectId\)/);
   assert.match(run,/sharedProjectExcerpts\(runProject,id,sessions/);
-  assert.match(run,/prompt: projectPrompt\(originalPrompt/);
+  assert.match(run,/prompt: projectPrompt\(openAIProjectPrompt/);
   assert.match(run,/Workspace local: \$\{runWorkspace\}/);
   assert.match(run,/cwd: runWorkspace/);
   assert.match(run,/effectivePrompt = projectPrompt\(effectivePrompt,excerpts\)/);
@@ -173,11 +173,58 @@ test("actual provider argument builders attach same project guidance and excerpt
   const claude=src.slice(claudeStart,claudeEnd)+"\nreturn opts;";
   const project={id:"A",name:"project",instructions:"owner instructions",context:"owner context",shareThreadContext:true};
   const config={systemInstructions:"base",workspace:"/global",vault:"",mcpConfigPaths:[],openaiModel:"gpt",model:"sonnet",effort:"high"};
-  const scope={runOpenAI:x=>x,config,originalPrompt:"actual prompt",attachments:[],s:{},runWorkspace:"/project",projectPrompt,excerpts:[{role:"assistant",text:"peer excerpt"}],projectInstructions:projectSystemInstructions(project),embeddedPcControllerDefinition:()=>({}),relayDefinition:()=>({}),ctrl:{},askApproval:()=>{},send:()=>{},res:{},redact:x=>x,extra:[],resolveClaudeCodeExecutable:()=>undefined};
+  const scope={runOpenAI:x=>x,config,openAIProjectPrompt:"actual prompt",attachments:[],s:{},runWorkspace:"/project",projectPrompt,excerpts:[{role:"assistant",text:"peer excerpt"}],projectInstructions:projectSystemInstructions(project),embeddedPcControllerDefinition:()=>({}),relayDefinition:()=>({}),ctrl:{},askApproval:()=>{},send:()=>{},res:{},redact:x=>x,extra:[],resolveClaudeCodeExecutable:()=>undefined};
   const g=new Function(...Object.keys(scope),openai)(...Object.values(scope));
   const c=new Function(...Object.keys(scope),claude)(...Object.values(scope));
   assert.equal(c.cwd,"/project");assert.match(c.systemPrompt.append,/owner instructions/);assert.match(g.instructions,/owner context/);
   assert.match(g.instructions,/Workspace local: \/project/);assert.match(g.prompt,/peer excerpt/);assert.ok(g.prompt.endsWith("actual prompt"));
   const legacy={...scope,excerpts:[],projectInstructions:"",runWorkspace:config.workspace};
   assert.equal(new Function(...Object.keys(legacy),openai)(...Object.values(legacy)).prompt,"actual prompt");
+});
+
+test("project guidance revision changes hidden continuation only when effective context changes",()=>{
+  const project={id:"A",name:"P",instructions:"old",context:"old facts",repo:"a/b",shareThreadContext:true};
+  const session={projectAssignedAt:stamp};
+  const key=providerProjectKey(project,session,"/p");
+  assert.equal(key,providerProjectKey({...project,updatedAt:later,description:"renamed description",archived:true},session,"/p"));
+  for(const [field,value] of [["instructions","new"],["context","new facts"],["repo","a/c"],["shareThreadContext",false],["name","other"]])
+    assert.notEqual(key,providerProjectKey({...project,[field]:value},session,"/p"));
+  assert.notEqual(key,providerProjectKey(project,session,"/other"));
+  assert.notEqual(key,providerProjectKey(project,{projectAssignedAt:later},"/p"));
+  assert.equal(providerProjectKey(null,{},"/legacy"),null);
+  assert.ok(!key.includes("old facts"),"key persists a revision hash, not project guidance");
+});
+test("visible rebuild excludes prior membership and OpenAI prompt contains current visible own-chat history",()=>{
+  const history=[message("user","old project","2026-12-27T00:00:00.000Z"),message("user","new question"),
+    message("assistant","new answer"),message("system","system secret")];
+  const current=projectVisibleHistory({projectAssignedAt:stamp},history);
+  assert.equal(current.length,3);
+  const prompt=rebuildOpenAIProjectPrompt("next",current);
+  assert.match(prompt,/new question/);assert.match(prompt,/new answer/);assert.doesNotMatch(prompt,/old project|system secret/);assert.ok(prompt.endsWith("next"));
+  assert.equal(rebuildOpenAIProjectPrompt("next",[]),"next");
+  assert.deepEqual(projectVisibleHistory({},history),history);
+});
+test("routed project requires its own existing workspace; manual inherited metadata distinguishes connection",async()=>{
+  const global=resolve("global"),own=resolve("project");
+  const directory=async p=>p===own;
+  await requireHandoffWorkspace(null,{directory});
+  await requireHandoffWorkspace({workspace:own},{directory});
+  await assert.rejects(requireHandoffWorkspace({workspace:""},{directory}),{status:409});
+  await assert.rejects(requireHandoffWorkspace({workspace:"relative"},{directory}),{status:409});
+  await assert.rejects(requireHandoffWorkspace({workspace:global},{directory}),{status:409});
+  const metadata=projectMetadata({id:"A",workspace:""},global,{isDirectory:p=>p===global});
+  assert.equal(metadata.workspaceConnected,false);assert.equal(metadata.effectiveWorkspaceConnected,true);assert.equal(metadata.effectiveWorkspace,global);
+  const connected=projectMetadata({id:"A",workspace:own},global,{isDirectory:p=>p===own});
+  assert.equal(connected.workspaceConnected,true);assert.equal(connected.effectiveWorkspaceConnected,true);
+});
+test("archive does not write or delete session records; run preflight uses a fresh project snapshot and rebuilds on revision change",()=>{
+  const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8").replace(/\r\n/g,"\n");
+  const archive=server.slice(server.indexOf('if (projectRoute && req.method === "PATCH")'),server.indexOf("const projectAssignment"));
+  assert.match(archive,/projects.update/);assert.doesNotMatch(archive,/deleteSession|sessions\[|active.delete|cancel/);
+  assert.match(server,/const runProject = await selectedProject\(projects,requestedProjectId\)/);
+  assert.match(server,/const runProjectKey = providerProjectKey\(runProject,s,runWorkspace\)/);
+  assert.match(server,/if \(\(s.providerProjectKey \|\| null\) !== runProjectKey\) \{[\s\S]*?s.claudeSessionId = null; s.openaiResponseId = null/);
+  assert.match(server,/runProjectKey && !s.openaiResponseId \? rebuildOpenAIProjectPrompt\(openAIUserPrompt,currentMembershipHistory\)/);
+  assert.match(server,/historyForRebuild = !s.claudeSessionId \? currentMembershipHistory/);
+  assert.match(server,/await requireHandoffWorkspace\(project\)/);
 });
