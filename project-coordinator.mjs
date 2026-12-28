@@ -71,7 +71,7 @@ export function projectBoard(project,sessions,{running=new Set(),waiting=new Set
   const repo=String(project.repo||"").replace(/^https:\/\/github\.com\//i,"").replace(/\.git$/i,"").toLowerCase();
   const links=new Map(), artifacts=new Map();
   const threads=children.map(s=>{
-    const messages=(s.messages||[]).filter(m=>m&&(!s.projectAssignedAt||(typeof m.at==="string"&&m.at>=s.projectAssignedAt)));
+    const messages=(s.messages||[]).filter(m=>m&&typeof s.projectAssignedAt==="string"&&typeof m.at==="string"&&m.at>=s.projectAssignedAt);
     for(const m of messages){
       // Links apenas mencionados na conversa (não são status verificado do GitHub).
       for(const match of String(m.text||"").matchAll(/https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)\b/gi)) if(repo && match[1].toLowerCase()===repo){
