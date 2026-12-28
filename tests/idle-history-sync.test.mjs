@@ -10,11 +10,11 @@ assert.ok(helpers && summaryPoll);
 
 const clone = value => JSON.parse(JSON.stringify(value));
 function fixture() {
-  const initial = {id:"A",title:"Existing chat",updatedAt:"2026-12-28T00:00:00.000Z",messages:[
+  const initial = {id:"A",projectId:null,title:"Existing chat",updatedAt:"2026-12-28T00:00:00.000Z",messages:[
     {role:"user",text:"Original request",at:"initial"},
     {role:"assistant",text:"Previous response",at:"initial"},
   ],liveActive:false};
-  const state = {current:"A",running:false,remoteRunning:false,historySnapshot:null,
+  const state = {current:"A",currentProjectId:null,loadingSession:false,running:false,remoteRunning:false,historySnapshot:null,
     renderedCounts:new Map(),agentSending:new Set(),agents:[],liveRuns:new Map(),sessions:[clone(initial)],attachments:[{name:"draft.png"}]};
   const sessions = new Map([["A",clone(initial)],["B",{id:"B",title:"Other",updatedAt:initial.updatedAt,messages:[{role:"assistant",text:"Other chat"}],liveActive:false}]]);
   const calls=[], timers=[], rows=[], prompt={value:"Estou digitando",selectionStart:3,selectionEnd:6};
@@ -28,17 +28,17 @@ function fixture() {
   let detailWait=null, detailError=false, progressStarts=0, progressEnds=0;
   const request=async path=>{
     calls.push(path);
-    if(path==="/api/sessions-summary") return [...sessions.values()].map(s=>({id:s.id,title:s.title,updatedAt:s.updatedAt,messageCount:s.messages.length,liveActive:s.liveActive}));
+    if(path==="/api/sessions-summary") return [...sessions.values()].map(s=>({id:s.id,projectId:s.projectId||null,title:s.title,updatedAt:s.updatedAt,messageCount:s.messages.length,liveActive:s.liveActive}));
     const id=decodeURIComponent(path.split("/").at(-1));
     if(detailError){detailError=false;throw Error("temporary");}
     if(detailWait){const wait=detailWait;detailWait=null;await wait;}
     return clone(sessions.get(id));
   };
-  const api=new Function("state","request","$","message","updateCost","sessionPrompts","updateSessions","show","ensureLiveRunMeta","restoreLiveProgress","renderProgressTasks","syncLiveSnapshot","setSessionAgents","endProgress","keepProgressLast","setTimeout","document",
+  const api=new Function("state","request","$","message","updateCost","sessionPrompts","updateSessions","show","ensureLiveRunMeta","restoreLiveProgress","renderProgressTasks","syncLiveSnapshot","setSessionAgents","endProgress","keepProgressLast","setTimeout","document","projectView","projectIdFromSession",
     "let viewEpoch=0,promptHistoryIndex=-1,sentPrompts=[],progressUI=null;\n"+helpers+"\n"+summaryPoll+
     "\nreturn {refreshSessionSummaries,syncIdleCurrentHistory,rememberHistory,historySignature,select(id){viewEpoch++;state.current=id;state.remoteRunning=false;},beginSend(){historySendVersion++;sendingViews.set(viewEpoch,1);},endSend(){sendingViews.delete(viewEpoch);},pendingPromptHistory(){return sentPrompts}};")(
       state,request,id=>ui[id],message,()=>{},s=>s.messages.filter(x=>x.role==="user").map(x=>x.text),()=>{},(el,yes)=>el.hidden=!yes,
-      id=>{if(!state.liveRuns.has(id))state.liveRuns.set(id,{active:false});return state.liveRuns.get(id);},()=>{progressStarts++;},()=>{},()=>{},()=>{},()=>{progressEnds++;},()=>{},fn=>timers.push(fn),{hidden:false,activeElement:prompt});
+      id=>{if(!state.liveRuns.has(id))state.liveRuns.set(id,{active:false});return state.liveRuns.get(id);},()=>{progressStarts++;},()=>{},()=>{},()=>{},()=>{progressEnds++;},()=>{},fn=>timers.push(fn),{hidden:false,activeElement:prompt},{isOpen:()=>false,find:()=>({}),refresh:async()=>{}},s=>s?.projectId||null);
   for(const [i,m] of initial.messages.entries()) message(m.role,m.text,[],i);
   api.rememberHistory(initial,"A");
   chat.scrollTop=0;
@@ -122,6 +122,16 @@ test("wire contract: summary provides authoritative count, existing notice route
   assert.match(server,/view\.messageCount = view\.messages\.length; delete view\.messages/);
   assert.match(server,/const item = \{ role: "system", text: String\(text \|\| ""\)/);
   assert.match(server,/session\.messages\.push\(item\); session\.updatedAt = item\.at/);
-  assert.match(app,/await syncIdleCurrentHistory\(summaries\.find\(summary => summary\.id === state\.current\)\)/);
+  assert.match(app,/const summary = summaries.find\(item => item.id === state.current\)/);
+  assert.match(app,/await syncIdleCurrentHistory\(summary\)/);
   assert.doesNotMatch(helpers,/claim-pending|\/api\/run|send\(\)/);
+});
+
+test("external project reassignment updates visible project metadata, without redirecting to another session",async()=>{
+  const f=fixture();f.sessions.get("A").projectId="project-1";f.postNotice("moved");
+  await f.api.refreshSessionSummaries();
+  assert.equal(f.state.current,"A");assert.equal(f.state.currentProjectId,"project-1");
+  f.sessions.get("B").projectId="another";
+  await f.api.refreshSessionSummaries();
+  assert.equal(f.state.currentProjectId,"project-1");
 });
