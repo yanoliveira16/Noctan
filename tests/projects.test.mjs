@@ -224,7 +224,7 @@ test("archive does not write or delete session records; run preflight uses a fre
   assert.match(server,/const runProject = await selectedProject\(projects,requestedProjectId\)/);
   assert.match(server,/const runProjectKey = providerProjectKey\(runProject,s,runWorkspace\)/);
   assert.match(server,/if \(\(s.providerProjectKey \|\| null\) !== runProjectKey\) \{[\s\S]*?s.claudeSessionId = null; s.openaiResponseId = null/);
-  assert.match(server,/runProjectKey && !s.openaiResponseId \? rebuildOpenAIProjectPrompt\(openAIUserPrompt,currentMembershipHistory\)/);
+  assert.match(server,/\(runProjectKey\|\|currentMembershipHistory\.some\(m=>m\.replyTo\)\) && !s.openaiResponseId \? rebuildOpenAIProjectPrompt\(openAIUserPrompt,currentMembershipHistory\)/);
   assert.match(server,/historyForRebuild = !s.claudeSessionId \? currentMembershipHistory/);
   assert.match(server,/await requireHandoffWorkspace\(project\)/);
 });

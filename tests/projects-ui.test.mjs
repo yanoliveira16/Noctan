@@ -222,7 +222,7 @@ test("entrada real send inclui projectId somente antes do primeiro turno; troca 
     };
     const stubs={
       state,$,projectRunFields,fetch:fakeFetch,request:async()=>({liveActive:false}),setRunning:x=>state.running=x,
-      stopDictationForSend:()=>Promise.resolve(),resetPromptNavigation(){},saveDraft(){},renderAttachments(){},
+      stopDictationForSend:()=>Promise.resolve(),resetPromptNavigation(){},saveDraft(){},renderAttachments(){},showReplyDraft(){},replyRequest:q=>q,
       message:()=>({remove(){}}),ensureLiveRunMeta:()=>null,beginProgress(){},updateProgress(){},pollLiveSnapshot(){},
       refresh:async()=>{},loadSession:async()=>{},endProgress(){},show(){},addProgressEvent(){},keepProgressLast(){},
     };
@@ -264,7 +264,7 @@ test("loadSession real disables sending after failed load; retry adopts authorit
   const $=id=>{if(!els.has(id))els.set(id,{disabled:false,value:"draft",textContent:"",replaceChildren(){}});return els.get(id);};
   let reject=true;
   const request=async path=>{requests.push(path);if(reject)throw Error("offline");return {id:"S",projectId:"confirmed",messages:[],title:"Loaded",liveActive:false};};
-  const stubs={state,$,projectIdFromSession,request,saveDraft(){},detachRun(){},endProgress(){},renderAttachments(){},setSessionAgents(){},show(){},updateSessions(){},setSlashCommands(){},updateProviderUI(){},setPromptHistory(){},restoreDraft:id=>restored.push(id),historyMessage(){},rememberHistory(){},updateCost(){},followRemoteSession(){throw Error("not live");}};
+  const stubs={state,$,projectIdFromSession,request,saveDraft(){},showReplyDraft(){},detachRun(){},endProgress(){},renderAttachments(){},setSessionAgents(){},show(){},updateSessions(){},setSlashCommands(){},updateProviderUI(){},setPromptHistory(){},restoreDraft:id=>restored.push(id),historyMessage(){},rememberHistory(){},updateCost(){},followRemoteSession(){throw Error("not live");}};
   const load=new Function(...Object.keys(stubs),"let viewEpoch=0,draftKey='old',remoteCardId=null;\n"+loadSource+"\nreturn loadSession;")(...Object.values(stubs));
   await assert.rejects(load("S"),/offline/);
   assert.equal(state.current,"S");assert.equal(state.loadingSession,true);assert.equal($("send").disabled,true);assert.equal($("prompt").disabled,true);

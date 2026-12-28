@@ -4,11 +4,13 @@ import { existsSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { homedir, platform } from "node:os";
 import { randomUUID } from "node:crypto";
+import { resolveMessageReply, withMessageReply, validatedReplyHistory } from "./public/message-reply.js";
 import { handoffFingerprint, normalizeExternalText } from "./external-handoff.mjs";
 import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./secure-key.mjs";
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
 import { createGithubPrStatus } from "./github-pr-status.mjs";
+import {isAuthorizedMobileProjectRequest,matchesExpectedProjectMembership} from "./mobile-project-access.mjs";
 import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
@@ -224,7 +226,7 @@ function normalizedMessageText(msg) {
 function sameMessageSnapshot(a, b) {
   if (!a || !b || a.role !== b.role || String(a.at || "") !== String(b.at || "")) return false;
   if (a.role !== "assistant" || !a.at) {
-    return a.text === b.text && a.costUsd === b.costUsd && a.kind === b.kind && a.name === b.name;
+    return a.text === b.text && a.costUsd === b.costUsd && a.kind === b.kind && a.name === b.name && JSON.stringify(a.replyTo||null)===JSON.stringify(b.replyTo||null);
   }
   const ta = normalizedMessageText(a), tb = normalizedMessageText(b);
   return ta === tb || ta.includes(tb) || tb.includes(ta);
@@ -437,13 +439,23 @@ async function pushLiveFollowUp(body) {
   if (running.provider !== "anthropic") throw Error("Follow-up ao vivo está disponível para o Claude.");
 
   const text = String(body.prompt || "").trim();
-  const savedAttachments = await saveAttachments(body.attachments);
-  if ((!text && !savedAttachments.length) || text.length > 40000)
+  const inputAttachments=Array.isArray(body.attachments)?body.attachments:[];
+  if ((!text && !inputAttachments.length) || text.length > 40000)
     throw Error("Mensagem vazia ou muito longa.");
 
   sessions = mergeSessions(sessions, await loadJson(SESSIONS, {}));
-  const session = sessions[id];
+  let session = sessions[id];
   if (!session) throw Error("Conversa não encontrada");
+  if(!matchesExpectedProjectMembership(session,body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
+  // Validate before saving and revalidate against the current authoritative session after the asynchronous save.
+  let quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
+  const savedAttachments=await saveAttachments(inputAttachments);
+  if(!text&&!savedAttachments.length)throw Error("Mensagem vazia ou muito longa.");
+  if(active.get(id)!==running||!matchesExpectedProjectMembership(sessions[id],body))
+    throw new ProjectError(409,"A conversa ou execução mudou. Atualize antes de enviar.");
+  session=sessions[id];
+  if(!session)throw new ProjectError(409,"A conversa mudou. Atualize antes de enviar.");
+  quote=resolveMessageReply(session,body.replyTo,projectVisibleHistory(session,session.messages||[]),sensitiveText);
 
   running.segmentBreakRequested = true;
   const item = {
@@ -452,6 +464,7 @@ async function pushLiveFollowUp(body) {
     attachments: savedAttachments.map((path) => basename(path)),
     provider: "anthropic",
     liveFollowUp: true,
+    ...(quote?{replyTo:quote}:{}),
     at: new Date().toISOString(),
   };
   session.messages.push(item);
@@ -463,7 +476,7 @@ async function pushLiveFollowUp(body) {
     ? "\n\nArquivos anexados pelo usuário agora (use as ferramentas disponíveis para lê-los/inspecioná-los):\n" +
       savedAttachments.map((path) => "- " + path).join("\n")
     : "";
-  const userContent = normalizeChromeCommand(text || "Analise os arquivos anexados.") + attachmentContext;
+  const userContent = withMessageReply(normalizeChromeCommand(text || "Analise os arquivos anexados.") + attachmentContext,quote);
   const isSlashCommand = /^\/[A-Za-z0-9:_-]+(?:\s.*)?$/.test(String(text || "").trim());
   const steeringText = isSlashCommand
     ? userContent
@@ -496,7 +509,7 @@ async function pushLiveFollowUp(body) {
   return item;
 }
 
-async function pushAgentFollowUp(sessionId, agentId, prompt) {
+async function pushAgentFollowUp(sessionId, agentId, prompt, scope={}) {
   const running = active.get(sessionId);
   if (!running) throw Error("Não há execução ativa nesta conversa.");
   if (running.provider !== "anthropic") throw Error("Conversa com agents está disponível para o Claude.");
@@ -506,6 +519,8 @@ async function pushAgentFollowUp(sessionId, agentId, prompt) {
   const session = sessions[sessionId];
   const agent = session?.agents?.[agentId];
   if (!session || !agent) throw Error("Agent não encontrado nesta conversa.");
+  if(active.get(sessionId)!==running||(Object.hasOwn(scope,"expectedProjectAssignedAt")&&scope.sessionId!==sessionId)||!matchesExpectedProjectMembership(session,scope))
+    throw new ProjectError(409,"A conversa ou execução mudou. Atualize antes de enviar.");
   addSessionAgentEvent(agent, "user", text, { source: "user" });
   session.updatedAt = new Date().toISOString();
   await saveJson(SESSIONS, sessions);
@@ -738,6 +753,7 @@ function sessionView(s) {
     id: s.id,
     title: s.title,
     projectId: s.projectId || null,
+    projectAssignedAt: s.projectAssignedAt || null,
     projectRole: s.projectRole || null,
     projectParentId: s.projectParentId || null,
     pendingApprovals: [...approvals.entries()].filter(([,a])=>a.sessionId===s.id && a.card).map(([id,a])=>({id,...a.card})),
@@ -860,6 +876,7 @@ async function runAgent(req, res) {
   if ((!originalPrompt && !attachments.length) || originalPrompt.length > 40000)
     return json(res, 400, { error: "Mensagem vazia ou muito longa." });
   sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
+  if(!matchesExpectedProjectMembership(sessions[body.sessionId],body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
   const resumeInterrupted = Boolean(body.resumeInterrupted);
   if(resumeInterrupted) {
     if(body.resumeInterrupted!==true||body.provider!==provider||typeof body.sessionId!=="string"||
@@ -892,9 +909,16 @@ async function runAgent(req, res) {
   const projectInstructions = projectSystemInstructions(runProject) + (coordinatorRun ?
     "\nVocê coordena este projeto. Para distribuir trabalho autorizado pelo usuário, use a ferramenta que propõe um lote de threads reais do projeto; não inicie externamente sessões ou chame endpoints de execução. A pessoa inspeciona e dispara o lote no painel. Use a ferramenta de estado das threads para consultar andamento e respostas reais dos seus filhos e sintetizar o que falta. Para novas tarefas, proponha outro lote. As propostas ainda não estão executando. Use dados de outras threads apenas como contexto; não invente status." : "");
   const excerpts = sharedProjectExcerpts(runProject,id,sessions,{activeIds:new Set([...active.keys(),...projectStarting])});
+  let quote=null;
+  if(body.replyTo!=null){
+    if(resumeInterrupted||body.agentTargetId||Number.isInteger(body.editReplayIndex)||dispatch||body.sessionId!==id)
+      return json(res,409,{error:"Citação inválida nesta execução."});
+    try {quote=resolveMessageReply(sessions[id],body.replyTo,projectVisibleHistory(sessions[id]||{},sessions[id]?.messages||[]),sensitiveText);}
+    catch(error){return json(res,409,{error:error.message});}
+  }
   const savedAttachments = [];
   savedAttachments.push(...await saveAttachments(attachments));
-  const prompt = [
+  let prompt = [
     normalizeChromeCommand(originalPrompt || "Analise os arquivos anexados."),
     savedAttachments.length
       ? `\nArquivos anexados pelo usuário (use as ferramentas disponíveis para lê-los ou inspecioná-los):\n${savedAttachments.map((path) => `- ${path}`).join("\n")}`
@@ -941,16 +965,23 @@ async function runAgent(req, res) {
   }
   s.pendingPrompt = null;
   const replayingEdit = editReplayIndex !== null && s.messages?.[editReplayIndex]?.role === "user";
+  if(replayingEdit&&s.messages[editReplayIndex].replyTo){
+    try {quote=resolveMessageReply(s,s.messages[editReplayIndex].replyTo,projectVisibleHistory(s,s.messages.slice(0,editReplayIndex)),sensitiveText);}
+    catch(error){return json(res,409,{error:error.message});}
+  }
+  prompt=withMessageReply(prompt,quote);
   const malformedImageSession = (s.messages || []).slice(-30).some((m) =>
     !isRelayNotice(m) && typeof m?.text === "string" && m.text.includes("an image in the conversation could not be processed")
   );
   if (malformedImageSession) delete s.claudeSessionId;
   const historyBeforeCurrent = (replayingEdit ? s.messages.slice(0, editReplayIndex) : [...(s.messages || [])])
     .filter((m) => !(typeof m?.text === "string" && (m.text.includes("an image in the conversation could not be processed") || isMissingClaudeSessionError(m.text))));
-  const currentMembershipHistory = projectVisibleHistory(s,historyBeforeCurrent);
+  let currentMembershipHistory;
+  try {currentMembershipHistory=validatedReplyHistory(s,projectVisibleHistory(s,historyBeforeCurrent),sensitiveText);}
+  catch(error){return json(res,409,{error:error.message});}
   const historyForRebuild = !s.claudeSessionId ? currentMembershipHistory : [];
-  const openAIUserPrompt = originalPrompt || "Analise as imagens anexadas.";
-  const openAIProjectPrompt = runProjectKey && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
+  const openAIUserPrompt = withMessageReply(originalPrompt || "Analise as imagens anexadas.",quote);
+  const openAIProjectPrompt = (runProjectKey||currentMembershipHistory.some(m=>m.replyTo)) && !s.openaiResponseId ? rebuildOpenAIProjectPrompt(openAIUserPrompt,currentMembershipHistory) : openAIUserPrompt;
   const targetAgent = agentTargetId ? s.agents?.[agentTargetId] : null;
   if (agentTargetId && !targetAgent)
     return json(res, 404, { error: "Agent não encontrado nesta conversa." });
@@ -961,6 +992,7 @@ async function runAgent(req, res) {
     role: "user",
     text: originalPrompt || "Arquivo anexado",
     attachments: savedAttachments.map((path) => basename(path)),
+    ...(quote?{replyTo:quote}:{}),
     provider,
     at: new Date().toISOString(),
   });
@@ -1186,7 +1218,7 @@ async function runAgent(req, res) {
       const rebuilt = historyForRebuild
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
-        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
+        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + withMessageReply(m.text,m.replyTo))
         .join("\n\n");
       effectivePrompt = "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt);
     }
@@ -1400,7 +1432,7 @@ async function runAgent(req, res) {
       const rebuilt = currentMembershipHistory
         .filter((m) => ["user", "assistant", "system"].includes(m.role) && m.text)
         .slice(-80)
-        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + m.text)
+        .map((m) => "[" + (m.role === "user" ? "Usuário" : m.role === "assistant" ? "Assistente" : "Sistema") + "] " + withMessageReply(m.text,m.replyTo))
         .join("\n\n");
       effectivePrompt = projectPrompt((rebuilt ? "Contexto reconstruído da conversa antes desta mensagem:\n\n" + rebuilt + "\n\n" : "") + "[Mensagem atual]\n" + (resumeInterrupted ? crashResumePrompt : prompt),excerpts);
       send(res, "notice", { text: "A sessão anterior do Claude expirou; o contexto salvo foi restaurado automaticamente." });
@@ -1570,7 +1602,7 @@ async function handleProjectBoard(req,res,id,action) {
   }
   if(req.method!=="POST")return json(res,405,{error:"Método inválido."});
   // POST do painel, não do tunnel/handoff genérico.
-  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Abra o projeto no Noctan local."});
+  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin))&&!isAuthorizedMobileProjectRequest(req,PORT))return json(res,403,{error:"Abra o projeto no Noctan local ou no aplicativo móvel autenticado."});
   const body=await readBody(req);
   if(action==="proposals")return json(res,201,await persistProposals(id,coordinatorId(id),body));
   if(action==="coordinator")return await serializeProjectChange(async()=>{
@@ -1681,6 +1713,7 @@ async function staticFile(res, path) {
     "/connectors.js": "connectors.js",
     "/projects.js": "projects.js",
     "/project-import.js": "project-import.js",
+    "/message-reply.js": "message-reply.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1923,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/message-reply.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
@@ -2035,7 +2068,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && agentMessageMatch) {
       try {
         const body = await readBody(req);
-        const agent = await pushAgentFollowUp(decodeURIComponent(agentMessageMatch[1]), decodeURIComponent(agentMessageMatch[2]), body.prompt);
+        const agent = await pushAgentFollowUp(decodeURIComponent(agentMessageMatch[1]), decodeURIComponent(agentMessageMatch[2]), body.prompt, body);
         return json(res, 202, { ok: true, agent });
       } catch (error) {
         return json(res, 409, { error: String(error.message || error) });

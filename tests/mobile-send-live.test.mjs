@@ -5,11 +5,11 @@ const mobile=readFileSync(new URL("../mobile/android/app/src/main/assets/index.h
 const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
 
 test("mobile sends live messages as follow-ups and falls back on run races",()=>{
-  assert.match(mobile,/const summary=state\.sessions\.find\(x=>x\.id===state\.current\)/);
+  assert.match(mobile,/const summary=state\.sessions\.find\(x=>x\.id===id\)/);
   assert.match(mobile,/summary\?\.liveActive/);
   assert.match(mobile,/async function sendFollowUp/);
   assert.match(mobile,/error\?\.status===409/);
-  assert.match(mobile,/await sendFollowUp\(prompt,attachments\)/);
+  assert.match(mobile,/await sendFollowUp\(prompt,attachments,replyTo,id,scope\)/);
 });
 
 test("individual session endpoint includes computed liveActive",()=>{

@@ -68,7 +68,8 @@
       "secure-key.mjs",
     "plugin-paths.mjs",
       "preload.cjs",
-      "mobile-gateway.mjs"
+      "mobile-gateway.mjs",
+      "mobile-project-access.mjs"
     ],
     "directories": {
       "output": "dist"

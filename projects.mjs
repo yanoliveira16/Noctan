@@ -174,10 +174,15 @@ export function rebuildOpenAIProjectPrompt(prompt,history) {
   const records=[];
   for(const m of [...history].reverse()) {
     if(!m||!["user","assistant"].includes(m.role)||m.kind||typeof m.text!=="string"||!m.text.trim())continue;
-    const text=m.text.slice(0,Math.min(2000,budget));
+    // The server supplies only revalidated same-conversation historical quotes.
+    // Reserve space for the quote separately so a long message cannot truncate it.
+    const quote=m.replyTo?{role:m.replyTo.role,at:m.replyTo.at,text:String(m.replyTo.text||"").slice(0,700)}:null;
+    const quoteSize=quote?JSON.stringify(quote).length:0;
+    if(budget<=quoteSize)break;
+    const text=m.text.slice(0,Math.min(2000,budget-quoteSize));
     if(!text)break;
-    records.unshift({role:m.role,text});
-    budget-=text.length;
+    records.unshift({role:m.role,text,...(quote?{quotedHistory:quote}:{})});
+    budget-=text.length+quoteSize;
     if(records.length>=20||budget<=0)break;
   }
   if(!records.length)return prompt;

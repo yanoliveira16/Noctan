@@ -26,6 +26,7 @@ dialog{width:min(92vw,680px);border:1px solid #333;border-radius:14px;background
 .agentsPanel{position:fixed;inset:0;z-index:80;background:#121212;display:flex;flex-direction:column}.agentsPanel.hidden{display:none}.agentsHead{height:64px;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #2c2c2c}.agentsHead>div{display:flex;flex-direction:column}.agentsHead small{font-size:10px;color:#777}.agentsBody{display:grid;grid-template-columns:42% 58%;min-height:0;flex:1}.agentsList{overflow:auto;border-right:1px solid #2c2c2c;padding:7px}.agentRow{width:100%;border:0;border-radius:9px;background:transparent;color:#ddd;text-align:left;padding:10px;display:flex;gap:8px}.agentRow.active{background:#24202a}.agentDot{width:8px;height:8px;border-radius:50%;margin-top:4px;background:#9c9c9c;flex:0 0 8px}.agentDot.running,.agentDot.pending{background:#b386df}.agentDot.completed{background:#56c982}.agentDot.failed,.agentDot.killed{background:#d85c66}.agentCopy{min-width:0;display:flex;flex-direction:column;gap:3px}.agentCopy strong{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.agentCopy small{font-size:9px;color:#8a8a8a}.agentDetail{overflow:auto;padding:12px}.agentDetail h3{font-size:14px;margin:0 0 8px}.agentBadge{display:inline-block;font-size:9px;padding:3px 6px;border-radius:10px;background:#342a3d;color:#d8c2ec;margin-bottom:10px}.agentPrompt,.agentEvent{border:1px solid #303030;border-radius:9px;background:#191919;padding:9px;margin-bottom:8px}.agentPrompt small,.agentEvent small{display:block;color:#777;font-size:9px;margin-bottom:5px}.agentPrompt div,.agentEvent div{font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}.agentEvent.assistant{background:#1d1a20}.agentEvent.user{background:#24202a;border-color:#4a3d57;margin-left:18px}.agentEvent.thinking{background:#171717;color:#b9b9b9;font-style:italic}.agentDetail{display:flex;flex-direction:column}.agentTranscript{flex:1;min-height:0}.agentComposer{position:sticky;bottom:0;display:flex;gap:6px;margin:8px -12px -12px;padding:8px 12px 12px;background:#121212;border-top:1px solid #2c2c2c}.agentComposer textarea{min-width:0;flex:1;resize:none;border:1px solid #3c3c3c;border-radius:9px;background:#1b1b1b;color:#eee;padding:8px 9px;font:inherit;font-size:12px;line-height:1.4}.agentComposer textarea:focus{outline:none;border-color:#765497}.agentComposer button{border:0;border-radius:9px;background:#765297;color:#fff;padding:0 12px;font-size:11px}.agentComposer button:disabled{opacity:.55}.agentsEmpty{color:#777;font-size:11px;padding:14px}@media(max-width:500px){.agentsBody{grid-template-columns:38% 62%}}
 @media(min-width:760px){.sidebar{position:static;transform:none;width:280px}.scrim,.menuBtn{display:none!important}.titleRow h1{max-width:40vw}.chat{padding-left:max(22px,calc((100% - 820px)/2));padding-right:max(22px,calc((100% - 820px)/2))}}
 </style>
+<link rel="stylesheet" href="mobile-projects.css">
 </head>
 <body>
 <div class="layout">
@@ -33,7 +34,9 @@ dialog{width:min(92vw,680px);border:1px solid #333;border-radius:14px;background
 <aside id="sidebar" class="sidebar">
   <div class="brand"><div class="logo"><img src="file:///android_res/drawable/noctan_mark.png" alt=""></div><div><strong>NOCTAN</strong><small>WORKSPACE DE IA</small></div></div>
   <input id="sessionSearch" class="search" placeholder="Procurar">
-  <button id="newChat" class="newButton">+ Novo</button>
+  <button id="newChat" class="newButton">+ Nova conversa avulsa</button>
+  <button id="mobileProjectsBtn" class="mobileProjectEntry">Projetos</button>
+  <button id="mobileMoveBtn" class="mobileProjectEntry" hidden>Mover conversa para projeto</button>
   <div class="section">RECENTES</div>
   <div id="sessions" class="sessions"></div>
   <div class="sidebarbottom"><div class="profileDot">N</div><div class="profileCopy"><strong>Noctan</strong><small id="appVersion">assistente local</small></div><div id="connection" class="connection">• Verificando conexão...</div></div>
@@ -41,11 +44,12 @@ dialog{width:min(92vw,680px);border:1px solid #333;border-radius:14px;background
 <section class="main">
 <div id="pullRefresh" class="pullRefresh"><img src="file:///android_res/drawable/noctan_mark.png" alt=""><span>Solte para atualizar</span></div>
 <header>
-  <div class="headerLeft"><button id="menuBtn" class="menuBtn" aria-label="Abrir menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="titles"><div class="titleRow"><h1 id="conversationTitle">Novo chat</h1><button id="agentsBtn" class="agentsBtn hidden">Agents <span id="agentsCount">0</span></button></div><span id="workspaceLabel" class="workspace">Noctan remoto</span></div></div>
+  <div class="headerLeft"><button id="menuBtn" class="menuBtn" aria-label="Abrir menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="titles"><div class="titleRow"><h1 id="conversationTitle">Novo chat</h1><button id="agentsBtn" class="agentsBtn hidden">Agents <span id="agentsCount">0</span></button></div><span id="workspaceLabel" class="workspace">Noctan remoto</span><button id="mobileContextBtn" class="mobileProjectName ghost" hidden></button></div></div>
   <div class="headerRight"><button id="pcControllerBtn" class="ghost pcControllerButton"><span>PC</span><i></i></button><button id="settingsBtn" class="ghost" aria-label="Configurações">&#9881;</button></div>
 </header>
 <main id="chat" class="chat"><div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png" alt=""><h2>Seu trabalho continua aqui.</h2><p>Mesmo Noctan, agora no celular.</p></div></main>
 <div class="composer">
+  <div id="mobileReplyTray" class="mobileReplyTray" hidden><div><strong id="mobileReplyWho">Respondendo</strong><span id="mobileReplyText"></span></div><button id="mobileReplyClear" aria-label="Cancelar resposta">×</button></div>
   <div id="attachmentTray" class="attachmentTray"></div>
   <div id="slashMenu" class="slashMenu hidden"></div>
   <div class="promptShell"><textarea id="prompt" rows="2" placeholder="Peça sua tarefa ao Noctan..."></textarea><button id="sendBtn" class="sendInside" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
@@ -58,25 +62,87 @@ dialog{width:min(92vw,680px);border:1px solid #333;border-radius:14px;background
 </section>
 </div>
 
+<section id="mobileProjects" class="mobileProjects" hidden><header class="mobileProjectHeader"><button id="mobileProjectBack" aria-label="Voltar aos projetos">‹</button><h2 id="mobileProjectTitle">Projetos</h2><button id="mobileProjectsClose">Chat</button></header><div id="mobileProjectContent" class="mobileProjectContent"></div></section>
+<dialog id="mobileProjectEditor" class="mobileProjectEditor"><h3 id="mobileProjectEditorTitle">Projeto</h3><form id="mobileProjectEditorForm"><label>Nome<input id="mp_name" maxlength="120" required></label><label>Descrição<textarea id="mp_description" maxlength="2000"></textarea></label><label>Repositório<input id="mp_repo" placeholder="owner/repo" maxlength="300"></label><p id="mp_workspace"></p><label>Instruções<textarea id="mp_instructions" maxlength="10000"></textarea></label><label>Contexto<textarea id="mp_context" maxlength="24000"></textarea></label><label><input type="checkbox" id="mp_shareThreadContext"> Compartilhar contexto recente dentro deste projeto</label><label id="mp_archivedRow" hidden><input type="checkbox" id="mp_archived"> Arquivado</label><p id="mp_error" role="status"></p><div class="dialogActions"><button id="mp_cancel" type="button">Cancelar</button><button id="mp_save" type="submit">Salvar</button></div></form></dialog>
+<dialog id="mobileMoveDialog" class="mobileProjectEditor mobileMove"><h3>Mover conversa</h3><p>O histórico visível permanece. O contexto antigo não será compartilhado com o novo projeto. As tarefas do coordenador não podem mudar de projeto.</p><label>Destino<select id="mobileMoveSelect"></select></label><p id="mobileMoveError" role="status"></p><div class="dialogActions"><button id="mobileMoveCancel" type="button">Cancelar</button><button id="mobileMoveSave" type="button">Mover</button></div></dialog>
 <section id="agentsPanel" class="agentsPanel hidden"><div class="agentsHead"><div><strong>Agents</strong><small>subagents desta conversa</small></div><button id="closeAgents" class="ghost">Fechar</button></div><div class="agentsBody"><div id="agentsList" class="agentsList"></div><div id="agentDetail" class="agentDetail"><div class="agentsEmpty">Selecione um agent.</div></div></div></section>
 <dialog id="settingsDialog"><h3>Conectar ao PC</h3><label>Endereço do Noctan</label><input id="baseInput" autocapitalize="off" spellcheck="false"><label>Token de pairing</label><input id="tokenInput" autocapitalize="off" spellcheck="false"><div class="dialogActions"><button id="closeSettings">Cancelar</button><button id="saveSettings">Salvar</button></div></dialog>
 <dialog id="modelDialog"><h3>Modelo</h3><label>Provedor</label><select id="providerSelect"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select><label>Modelo</label><select id="modelSelect"><option data-provider="openai" value="gpt-5.4">GPT-5.4</option><option data-provider="openai" value="gpt-5.4-mini">GPT-5.4 mini</option><option data-provider="anthropic" value="opus">Opus 5.5</option><option data-provider="anthropic" value="fable">Fable 5.1</option><option data-provider="anthropic" value="sonnet">Sonnet 5.5</option><option data-provider="anthropic" value="haiku">Haiku 5.5</option></select><label>Esforço</label><select id="effortSelect"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option></select><div class="dialogActions"><button id="closeModel">Fechar</button><button id="saveModel">Aplicar</button></div></dialog>
 <dialog id="previewDialog" class="preview"><button id="closePreview" class="close">×</button><div class="previewZoom"><button id="zoomOut">−</button><button id="zoomReset">100%</button><button id="zoomIn">+</button></div><img id="previewImage" alt="Prévia"></dialog>
 
+<script src="mobile-projects.js"></script>
 <script>
 const DEFAULT_BASE=(window.NoctanNative&&window.NoctanNative.getDefaultBase)?window.NoctanNative.getDefaultBase():"";
 const DEFAULT_TOKEN=(window.NoctanNative&&window.NoctanNative.getDefaultToken)?window.NoctanNative.getDefaultToken():"";
-const state={base:localStorage.getItem("base")||DEFAULT_BASE,token:localStorage.getItem("token")||DEFAULT_TOKEN,current:null,session:null,sessions:[],config:null,pending:[],streaming:false,assistant:null,progress:null,agents:[],selectedAgentId:null,agentSending:new Set(),slashCommands:[{name:"compact",description:"Compactar contexto"},{name:"context",description:"Ver contexto"},{name:"cost",description:"Ver custo"},{name:"init",description:"Criar instruções"},{name:"review",description:"Revisar alterações"}]};
+const state={base:localStorage.getItem("base")||DEFAULT_BASE,token:localStorage.getItem("token")||DEFAULT_TOKEN,current:null,session:null,sessions:[],newProjectId:null,explicitNew:false,sessionSequence:0,connectionEpoch:0,reply:null,drafts:new Map(),sending:false,loading:false,config:null,pending:[],streaming:false,assistant:null,progress:null,agents:[],selectedAgentId:null,agentSending:new Set(),slashCommands:[{name:"compact",description:"Compactar contexto"},{name:"context",description:"Ver contexto"},{name:"cost",description:"Ver custo"},{name:"init",description:"Criar instruções"},{name:"review",description:"Revisar alterações"}]};
 const $=id=>document.getElementById(id);
+function connectionCurrent(epoch){return epoch===state.connectionEpoch;}
+function assertConnection(epoch){if(!connectionCurrent(epoch)){const error=Error("Conexão mudou; resposta anterior descartada.");error.staleConnection=true;throw error;}}
+let voiceScope=null;
 function authHeaders(extra={}){return {Authorization:"Bearer "+state.token,...extra}}
 // <img> não manda o token: anexos do PC são baixados com autorização e viram blob (com cache).
 const imageCache=new Map();
-function setImageSource(img,src){if(!src.startsWith(state.base+"/api/")){img.src=src;return}if(!imageCache.has(src))imageCache.set(src,fetch(src,{headers:authHeaders()}).then(r=>{if(!r.ok)throw Error("HTTP "+r.status);return r.blob()}).then(b=>URL.createObjectURL(b)).catch(e=>{imageCache.delete(src);throw e}));imageCache.get(src).then(url=>{img.src=url}).catch(()=>{img.alt="Imagem indisponível"})}
-async function api(path,opt={}){const res=await fetch(state.base+path,{...opt,headers:authHeaders({"content-type":"application/json",...(opt.headers||{})})});if(!res.ok){let j={};try{j=await res.json()}catch{}throw Error(j.error||("HTTP "+res.status))}return res}
+function setImageSource(img,src){const epoch=state.connectionEpoch;if(!src.startsWith(state.base+"/api/")){img.src=src;return}if(!imageCache.has(src)){const promise=fetch(src,{headers:authHeaders()}).then(r=>{assertConnection(epoch);if(!r.ok)throw Error("HTTP "+r.status);return r.blob()}).then(b=>{assertConnection(epoch);return URL.createObjectURL(b)}).catch(e=>{if(imageCache.get(src)===promise)imageCache.delete(src);throw e});imageCache.set(src,promise);}imageCache.get(src).then(url=>{if(connectionCurrent(epoch))img.src=url}).catch(()=>{if(connectionCurrent(epoch))img.alt="Imagem indisponível"})}
+async function api(path,opt={}){const epoch=state.connectionEpoch;let res;try{res=await fetch(state.base+path,{...opt,headers:authHeaders({"content-type":"application/json",...(opt.headers||{})})});}catch(error){assertConnection(epoch);throw error;}assertConnection(epoch);if(!res.ok){let j={};try{j=await res.json()}catch{}assertConnection(epoch);const error=Error(j.error||("HTTP "+res.status));error.status=res.status;throw error}return res}
+const replyTools=window.NoctanMobileProjects;
+function draftKey(id=state.current,project=id?(state.session?.projectId||null):state.newProjectId,assigned=state.session?.projectAssignedAt||""){return id?JSON.stringify(["session",id,project||null,assigned]):project?"new:project:"+project:"new";}
+function saveCurrentDraft(){state.drafts.set(draftKey(),{text:$("prompt").value,pending:[...state.pending],reply:state.reply});}
+function restoreCurrentDraft(){const d=state.drafts.get(draftKey());$("prompt").value=d?.text||"";state.pending=d?[...d.pending]:[];state.reply=d?.reply||null;renderPending();paintReply();renderSlashMenu();}
+function paintReply(){$("mobileReplyTray").hidden=!state.reply;if(state.reply){$("mobileReplyWho").textContent=state.reply.ref.role==="user"?"Respondendo a você":"Respondendo ao Noctan";$("mobileReplyText").textContent=state.reply.text;}}
+function clearReply(){state.reply=null;paintReply();}
+function chooseReply(ref,text){if(state.current!==ref.sessionId||!replyTools.replyMatchesSession(ref,state.session))return;state.reply={ref,text:String(text||"").slice(0,700)};paintReply();$("prompt").focus();}
+function contextLabel(){const move=$("mobileMoveBtn");move.hidden=!state.current||!state.session||state.session.liveActive||state.session.inFlight||state.session.pendingPrompt||["worker","coordinator"].includes(state.session.projectRole);const projectId=state.current?(state.session?.projectId||null):state.newProjectId;const p=projects.find(projectId);const b=$("mobileContextBtn");b.hidden=!projectId;b.textContent=p?.name||"Projeto vinculado";$("workspaceLabel").textContent=p?.effectiveWorkspace||p?.workspace||"Noctan remoto";b.onclick=()=>projects.showProject(projectId).catch(e=>addMsg("system",e.message));}
+function beginNewProject(id=null){if(state.streaming||state.sending||state.loading)throw Error("Aguarde o envio em andamento.");saveCurrentDraft();state.sessionSequence++;state.current=null;state.newProjectId=id;state.explicitNew=true;state.renderSig=null;renderSession({id:null,messages:[],projectId:id});restoreCurrentDraft();renderSessions();closeSidebar();}
+function resetConnection(base,token){if(base===state.base&&token===state.token)return;state.connectionEpoch++;state.sessionSequence++;voiceScope=null;pullBusy=false;pullActive=false;pull.classList.remove("show","loading");for(const id of ["previewDialog","mobileMoveDialog","mobileProjectEditor"])if($(id).open)$(id).close();$("previewImage").removeAttribute("src");state.current=null;state.newProjectId=null;state.explicitNew=false;state.session=null;state.sessions=[];$("conversationTitle").textContent="Nova conversa";state.drafts.clear();state.agentSending.clear();state.pending=[];state.reply=null;state.renderSig=null;state.config=null;state.loading=false;state.streaming=false;state.sending=false;state.assistant=null;state.progress=null;state.agents=[];state.selectedAgentId=null;setAgents([]);$("agentDetail").replaceChildren();closeAgents();$("stopBtn").classList.add("hidden");projects.reset();$("prompt").value="";$("chat").replaceChildren();renderPending();paintReply();for(const promise of imageCache.values())promise.then(u=>URL.revokeObjectURL(u)).catch(()=>{});imageCache.clear();state.base=base;state.token=token;renderSessions();contextLabel();}
+async function showMove(){
+  if(!state.current||state.streaming||state.sending||state.session?.liveActive||state.session?.inFlight)throw Error("Conclua a execução antes de mover a conversa.");
+  const id=state.current,source=state.session?.projectId||null,assigned=state.session?.projectAssignedAt||null,epoch=state.connectionEpoch;
+  const owns=()=>connectionCurrent(epoch)&&state.current===id&&(state.session?.projectId||null)===source&&(state.session?.projectAssignedAt||null)===assigned;
+  await projects.refreshList();assertConnection(epoch);if(!owns())return;if(!projects.available())throw Error("Projetos indisponíveis.");
+  const select=$("mobileMoveSelect");select.replaceChildren();
+  for(const p of [{id:"",name:"Sem projeto"},...projects.getList().filter(p=>!p.archived)]){const option=document.createElement("option");option.value=p.id;option.textContent=p.name;select.append(option);}
+  select.value=source||"";
+  $("mobileMoveError").textContent="";$("mobileMoveSave").disabled=false;
+  $("mobileMoveSave").onclick=async()=>{const target=select.value||null;if(target===source){$("mobileMoveDialog").close();return;}if(!owns())return;
+    if(!window.confirm("Mover esta conversa? O histórico permanece, mas o contexto anterior não será compartilhado."))return;
+    $("mobileMoveSave").disabled=true;try{
+      const result=await (await api("/api/sessions/"+encodeURIComponent(id)+"/project",{method:"POST",body:JSON.stringify({projectId:target})})).json();
+      assertConnection(epoch);if(!owns())return;
+      if(!result.ok||result.sessionId!==id||result.projectId!==target)throw Error("Destino não confirmado.");
+      await refreshSessionSummaries();assertConnection(epoch);if(!owns())return;await openSession(id,true,target);if(connectionCurrent(epoch))$("mobileMoveDialog").close();
+    }catch(e){if(connectionCurrent(epoch))$("mobileMoveError").textContent=e.message||"Não foi possível mover.";}finally{if(connectionCurrent(epoch))$("mobileMoveSave").disabled=false;}
+  };
+  closeSidebar();$("mobileMoveDialog").showModal();
+}
+
+function projectError(e){if(!e?.staleConnection)addMsg("system",e?.message||"Não foi possível abrir o projeto.");}
+async function fetchArtifact(name,url){
+  const epoch=state.connectionEpoch;
+  const assertCurrent=()=>{if(epoch!==state.connectionEpoch){const error=Error("Conexão mudou; artefato anterior descartado.");error.staleConnection=true;throw error;}};
+  if(!/^[A-Za-z0-9._-]{1,250}$/.test(name)||name==="."||name===".."||url!=="/api/attachments/"+encodeURIComponent(name))throw Error("Artefato inválido.");
+  const r=await api(url),limit=20*1024*1024;let size=0;const chunks=[];
+  if(Number(r.headers.get("content-length")||0)>limit)throw Error("Artefato acima de 20 MiB. Abra no computador.");
+  if(!r.body?.getReader)throw Error("Use o computador para este artefato.");const reader=r.body.getReader();
+  try{while(true){const {done,value}=await reader.read();if(epoch!==state.connectionEpoch){await reader.cancel().catch(()=>{});assertCurrent();}if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error("Artefato acima de 20 MiB. Abra no computador.");}chunks.push(value);}}
+  finally{reader.releaseLock();}assertCurrent();const blob=new Blob(chunks,{type:r.headers.get("content-type")||"application/octet-stream"});
+  if(/\.(png|jpe?g|gif|webp)$/i.test(name)){const u=URL.createObjectURL(blob);const preview=$("previewDialog");preview.addEventListener("close",()=>URL.revokeObjectURL(u),{once:true});$("previewImage").src=u;preview.showModal();return;}
+  if(!window.NoctanNative?.saveArtifact)throw Error("Atualize o aplicativo Android para baixar artefatos.");
+  const data=await fileToDataUrl(blob);assertCurrent();window.NoctanNative.saveArtifact(name,String(data.dataUrl).split(",")[1]||"");
+}
+function openGitHubPr(url){if(!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]{0,9}$/.test(url))return;
+  if(window.NoctanNative?.openGitHubPr)window.NoctanNative.openGitHubPr(url);else window.open(url,"_blank","noopener,noreferrer");}
+const projects=replyTools.createProjects({doc:document,api,isBusy:()=>state.streaming||state.sending||state.loading,
+  newThread:beginNewProject,openThread:(id,expected)=>openSession(id,true,expected),sessionSummary:()=>state.sessions,refreshSessions:()=>refreshSessionSummaries(),
+  closeSidebar,downloadArtifact:fetchArtifact,openPr:openGitHubPr});
+
 function escapeHtml(value){return String(value??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll("\"","&quot;").replaceAll("\'","&#39;")}
 function inlineMarkdown(value){let s=escapeHtml(value);s=s.replace(new RegExp("`([^`]+)`","g"),"<code>$1</code>");s=s.replace(new RegExp("\\*\\*([^*]+)\\*\\*","g"),"<strong>$1</strong>");return s}
 function renderMarkdown(element,text){const lines=String(text??"").split(String.fromCharCode(10));let out=[],inCode=false,code=[];for(const raw of lines){const line=raw.endsWith(String.fromCharCode(13))?raw.slice(0,-1):raw;if(line.trim().startsWith("```")){if(inCode){out.push("<pre><code>"+escapeHtml(code.join(String.fromCharCode(10)))+"</code></pre>");code=[];inCode=false}else inCode=true;continue}if(inCode){code.push(line);continue}if(line.startsWith("### "))out.push("<h4>"+inlineMarkdown(line.slice(4))+"</h4>");else if(line.startsWith("## "))out.push("<h3>"+inlineMarkdown(line.slice(3))+"</h3>");else if(line.startsWith("# "))out.push("<h2>"+inlineMarkdown(line.slice(2))+"</h2>");else if(line.startsWith("- "))out.push("<p>• "+inlineMarkdown(line.slice(2))+"</p>");else if(!line.trim())out.push("<br>");else out.push("<p>"+inlineMarkdown(line)+"</p>")}if(code.length)out.push("<pre><code>"+escapeHtml(code.join(String.fromCharCode(10)))+"</code></pre>");element.innerHTML=out.join("")}
-function addMsg(role,text,attachments=[]){const el=document.createElement("div");el.className="message "+role;el.rawText=text||"";if(role==="assistant")renderMarkdown(el,el.rawText);else el.textContent=el.rawText;if(attachments?.length){const gallery=document.createElement("div");gallery.className="messageImages";for(const item of attachments){const name=typeof item==="string"?item:String(item?.name||"");const src=typeof item==="string"?state.base+"/api/attachments/"+encodeURIComponent(item):String(item?.dataUrl||item?.src||"");if(!src)continue;const isImage=String(item?.type||"").startsWith("image/")||/\.(png|jpe?g|webp|gif)$/i.test(name);if(isImage){const img=document.createElement("img");setImageSource(img,src);img.alt=role==="assistant"?"Imagem gerada":"Imagem enviada";img.loading="lazy";img.onclick=()=>{$("previewImage").src=img.src;$("previewDialog").showModal()};gallery.append(img)}else{const link=document.createElement("a");link.className="messageFile";link.href=src;link.download=name||"arquivo";const ext=(name.split(".").pop()||"FILE").toUpperCase().slice(0,8);link.innerHTML="<b>"+escapeHtml(ext)+"</b><span>"+escapeHtml(name||"Arquivo")+"</span>";gallery.append(link)}}el.append(gallery)}$("chat").append(el);$("chat").scrollTop=$("chat").scrollHeight;return el}function setStatus(ok,text,connecting=false){$("connection").textContent="• "+text;const button=$("pcControllerBtn");button.classList.toggle("connected",ok);button.classList.toggle("connecting",connecting);button.style.opacity=ok||connecting?"1":".72"}
+function addMsg(role,text,attachments=[],meta=null,index=-1){const el=document.createElement("div");el.className="message "+role;el.rawText=text||"";if(role==="assistant")renderMarkdown(el,el.rawText);else el.textContent=el.rawText;if(attachments?.length){const gallery=document.createElement("div");gallery.className="messageImages";for(const item of attachments){const name=typeof item==="string"?item:String(item?.name||"");const src=typeof item==="string"?state.base+"/api/attachments/"+encodeURIComponent(item):String(item?.dataUrl||item?.src||"");if(!src)continue;const isImage=String(item?.type||"").startsWith("image/")||/\.(png|jpe?g|webp|gif)$/i.test(name);if(isImage){const img=document.createElement("img");setImageSource(img,src);img.alt=role==="assistant"?"Imagem gerada":"Imagem enviada";img.loading="lazy";img.onclick=()=>{$("previewImage").src=img.src;$("previewDialog").showModal()};gallery.append(img)}else{const link=document.createElement("a");link.className="messageFile";link.href="#";link.download=name||"arquivo";link.onclick=e=>{e.preventDefault();if(typeof item==="string")fetchArtifact(name,"/api/attachments/"+encodeURIComponent(name)).catch(projectError);};const ext=(name.split(".").pop()||"FILE").toUpperCase().slice(0,8);link.innerHTML="<b>"+escapeHtml(ext)+"</b><span>"+escapeHtml(name||"Arquivo")+"</span>";gallery.append(link)}}el.append(gallery)}
+if(meta?.replyTo?.text){const quote=document.createElement("div");quote.className="mobileReplyQuote";quote.textContent=(meta.replyTo.role==="user"?"Você":"Noctan")+" · "+String(meta.replyTo.text).slice(0,700);el.prepend(quote);}
+const ref=meta&&replyTools.replySelector(meta,index,state.session);
+if(ref){el.classList.add("mobileReplyable");const b=document.createElement("button");b.type="button";b.className="mobileReplyButton";b.textContent="Responder";b.onclick=()=>chooseReply(ref,meta.text);el.append(b);replyTools.mountReplyGesture(el,()=>chooseReply(ref,meta.text));}
+$("chat").append(el);$("chat").scrollTop=$("chat").scrollHeight;return el}function setStatus(ok,text,connecting=false){$("connection").textContent="• "+text;const button=$("pcControllerBtn");button.classList.toggle("connected",ok);button.classList.toggle("connecting",connecting);button.style.opacity=ok||connecting?"1":".72"}
 function openSidebar(){ $("sidebar").classList.add("open"); $("scrim").classList.add("show") }
 function setSlashCommands(commands){if(!Array.isArray(commands)||!commands.length)return;const unique=new Map;for(const item of commands){const command=typeof item==="string"?{name:item}:item,name=String(command.name||"").replace(/^\//,"").trim();if(name)unique.set(name,{name,description:String(command.description||"")})}if(unique.size)state.slashCommands=[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name))}
 function renderSlashMenu(){const value=$("prompt").value,menu=$("slashMenu");if(!value.startsWith("/")||/\s/.test(value)){menu.classList.add("hidden");return}const q=value.slice(1).toLowerCase(),commands=state.slashCommands.filter(x=>x.name.toLowerCase().includes(q)).slice(0,10);menu.replaceChildren();for(const command of commands){const button=document.createElement("button");button.type="button";button.innerHTML="<strong>/"+escapeHtml(command.name)+"</strong><span>"+escapeHtml(command.description||"Comando do Claude")+"</span>";button.onclick=()=>{$("prompt").value="/"+command.name+" ";menu.classList.add("hidden");$("prompt").focus()};menu.append(button)}menu.classList.toggle("hidden",!commands.length)}
@@ -90,52 +156,106 @@ function upsertAgent(agent){if(!agent?.id||!isRealAgent(agent))return;const i=st
 function renderAgents(){const list=$("agentsList");if(!list)return;list.replaceChildren();if(!state.agents.length){list.innerHTML='<div class="agentsEmpty">Nenhum subagent nesta conversa.</div>';return}for(const a of state.agents){const b=document.createElement("button");b.className="agentRow"+(a.id===state.selectedAgentId?" active":"");b.innerHTML='<i class="agentDot '+escapeHtml(a.status||"running")+'"></i><span class="agentCopy"><strong>'+escapeHtml(a.description||a.subagentType||"Agent")+'</strong><small>'+escapeHtml(agentStatus(a.status)+(a.subagentType&&a.subagentType!=="agent"?" · "+a.subagentType:""))+'</small></span>';b.onclick=()=>{state.selectedAgentId=a.id;renderAgents();renderAgentDetail(a.id)};list.append(b)}if(state.selectedAgentId)renderAgentDetail(state.selectedAgentId)}
 function agentVisibleEvents(a){return (a.events||[]).filter(e=>{if(!["assistant","user","thinking","message"].includes(e.kind))return false;const t=String(e.text||"").trim();return t&&!/^<(system-reminder|task-notification|local-command|command-name|command-message|command-args)\b/i.test(t)})}
 function renderAgentDetail(id){const d=$("agentDetail"),a=state.agents.find(x=>x.id===id);if(!d||!a)return;let composer=d.querySelector(".agentComposer");if(composer&&composer.dataset.agentId!==a.id)composer=null;for(const child of [...d.children])if(child!==composer)child.remove();const frag=document.createDocumentFragment();const title=document.createElement("h3");title.textContent=a.description||a.subagentType||"Agent";frag.append(title);const badge=document.createElement("span");badge.className="agentBadge";badge.textContent=agentStatus(a.status);frag.append(badge);if(a.prompt){const p=document.createElement("div");p.className="agentPrompt";p.innerHTML="<small>Tarefa</small><div></div>";p.querySelector("div").textContent=a.prompt;frag.append(p)}const transcript=document.createElement("div");transcript.className="agentTranscript";const events=agentVisibleEvents(a);for(const e of events){const row=document.createElement("div");row.className="agentEvent "+String(e.kind||"");const meta=document.createElement("small");const who=e.kind==="assistant"?"Agent":e.kind==="user"?"Você":e.kind==="thinking"?"Pensando":"Mensagem";meta.textContent=who+" · "+new Date(e.at||Date.now()).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});const body=document.createElement("div");body.textContent=e.text||"";row.append(meta,body);transcript.append(row)}if(!events.length){const empty=document.createElement("div");empty.className="agentsEmpty";empty.textContent="Ainda não há mensagens deste agent.";transcript.append(empty)}frag.append(transcript);if(!composer){composer=document.createElement("form");composer.className="agentComposer";composer.dataset.agentId=a.id;const input=document.createElement("textarea");input.id="agentMessageInput";input.rows=2;input.maxLength=40000;input.placeholder="Falar com este agent...";const btn=document.createElement("button");btn.type="submit";composer.append(input,btn);composer.onsubmit=ev=>{ev.preventDefault();const text=input.value.trim();if(!text||state.agentSending.has(a.id))return;input.value="";sendAgentMessage(a.id,text).catch(err=>addMsg("system","Erro: "+err.message))};d.append(composer)}d.insertBefore(frag,composer);const sending=state.agentSending.has(a.id),btn=composer.querySelector("button");btn.textContent=sending?"Enviando...":"Enviar";btn.disabled=sending;transcript.scrollTop=transcript.scrollHeight}
-async function sendAgentMessage(agentId,prompt){if(!state.current||!agentId)return;state.agentSending.add(agentId);renderAgentDetail(agentId);try{const summary=state.sessions.find(x=>x.id===state.current);const live=state.streaming||!!summary?.liveActive||!!state.session?.liveActive;if(live){const r=await (await api("/api/sessions/"+encodeURIComponent(state.current)+"/agents/"+encodeURIComponent(agentId)+"/messages",{method:"POST",body:JSON.stringify({prompt})})).json();if(r.agent)upsertAgent(r.agent);return}const res=await fetch(state.base+"/api/run",{method:"POST",headers:authHeaders({"content-type":"application/json"}),body:JSON.stringify({sessionId:state.current,provider:"anthropic",prompt,agentTargetId:agentId})});if(!res.ok){const j=await res.json().catch(()=>({}));throw Error(j.error||"Não foi possível falar com o agent.")}const reader=res.body.getReader(),dec=new TextDecoder(),NL=String.fromCharCode(10);let buf="";while(true){const part=await reader.read();if(part.done)break;buf+=dec.decode(part.value,{stream:true}).split(String.fromCharCode(13)).join("");let i;while((i=buf.indexOf(NL+NL))>=0){const packet=buf.slice(0,i);buf=buf.slice(i+2);let ev="",data="";for(const raw of packet.split(NL)){const line=raw.trim();if(line.startsWith("event:"))ev=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim()}let obj={};try{obj=JSON.parse(data||"{}")}catch{}if(ev==="agent"&&obj.agent)upsertAgent(obj.agent);if(ev==="error")throw Error(obj.error||"Erro do agent")}}const fresh=await (await api("/api/sessions/"+encodeURIComponent(state.current))).json();setAgents(fresh.agents||[])}finally{state.agentSending.delete(agentId);renderAgentDetail(agentId)}}
+async function sendAgentMessage(agentId,prompt){
+  const id=state.current,epoch=state.connectionEpoch;
+  if(!id||!agentId||state.session?.id!==id||state.agentSending.has(agentId))return;
+  const scope={sessionId:id,projectId:state.session.projectId||null,expectedProjectAssignedAt:state.session.projectAssignedAt||null};
+  const owns=()=>state.current===id&&state.connectionEpoch===epoch&&state.session?.id===id&&(state.session.projectId||null)===scope.projectId&&(state.session.projectAssignedAt||null)===scope.expectedProjectAssignedAt;
+  state.agentSending.add(agentId);renderAgentDetail(agentId);
+  try{
+    const summary=state.sessions.find(x=>x.id===id),live=state.streaming||!!summary?.liveActive||!!state.session?.liveActive;
+    if(live){
+      const r=await (await api("/api/sessions/"+encodeURIComponent(id)+"/agents/"+encodeURIComponent(agentId)+"/messages",{method:"POST",body:JSON.stringify({prompt,...scope})})).json();
+      if(owns()&&r.agent)upsertAgent(r.agent);return;
+    }
+    const res=await api("/api/run",{method:"POST",body:JSON.stringify({...scope,provider:"anthropic",prompt,agentTargetId:agentId})});
+    const reader=res.body.getReader(),dec=new TextDecoder(),NL=String.fromCharCode(10);let buf="";
+    while(true){
+      const part=await reader.read();if(part.done)break;
+      if(state.connectionEpoch!==epoch){await reader.cancel();return;}
+      buf+=dec.decode(part.value,{stream:true}).split(String.fromCharCode(13)).join("");let i;
+      while((i=buf.indexOf(NL+NL))>=0){
+        const packet=buf.slice(0,i);buf=buf.slice(i+2);let ev="",data="";
+        for(const raw of packet.split(NL)){const line=raw.trim();if(line.startsWith("event:"))ev=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim()}
+        let obj={};try{obj=JSON.parse(data||"{}")}catch{}
+        if(!owns())continue;
+        if(ev==="agent"&&obj.agent)upsertAgent(obj.agent);
+        if(ev==="error")throw Error(obj.error||"Erro do agent");
+      }
+    }
+    if(!owns())return;
+    const fresh=await (await api("/api/sessions/"+encodeURIComponent(id))).json();
+    if(owns()&&fresh.id===id&&(fresh.projectId||null)===scope.projectId&&(fresh.projectAssignedAt||null)===scope.expectedProjectAssignedAt)setAgents(fresh.agents||[]);
+  }catch(error){if(owns())throw error;}
+  finally{if(state.connectionEpoch===epoch){state.agentSending.delete(agentId);if(owns())renderAgentDetail(agentId);}}
+}
 function openAgents(){if(!state.agents.length)return;$("agentsPanel").classList.remove("hidden");if(!state.selectedAgentId&&state.agents[0])state.selectedAgentId=state.agents[0].id;renderAgents();if(state.selectedAgentId)renderAgentDetail(state.selectedAgentId)}
 function closeAgents(){$("agentsPanel").classList.add("hidden")}
-function renderSessions(){const q=$("sessionSearch").value.trim().toLowerCase();$("sessions").replaceChildren();for(const s of state.sessions.filter(x=>!q||String(x.title||"").toLowerCase().includes(q))){const b=document.createElement("button");b.className="sessionRow"+(s.id===state.current?" active":"");b.innerHTML=(s.inFlight?'<span class="runDot">●</span>':"")+escapeHtml(s.title||"Conversa");b.onclick=()=>openSession(s.id);$("sessions").append(b)}}
-async function openSession(id){state.current=id;const summary=state.sessions.find(x=>x.id===id);const s=await (await api("/api/sessions/"+encodeURIComponent(id))).json();if(summary)s.liveActive=!!summary.liveActive;
-// O polling de 1 s chama isto sempre: só redesenha se algo mudou (redesenhar tudo fazia a tela pular).
-const last=s.messages?.[s.messages.length-1],sig=JSON.stringify([s.id,s.messages?.length,last?.text?.length,last?.attachments,s.liveActive,s.taskList,(s.agents||[]).map(a=>[a.id,a.status,a.events?.length])]);
-if(sig!==state.renderSig||$("chat").childElementCount===0){state.renderSig=sig;renderSession(s)}renderSessions();closeSidebar()}
+function renderSessions(){
+  const q=$("sessionSearch").value.trim().toLowerCase();const root=$("sessions");root.replaceChildren();
+  const grouped=new Map();for(const s of state.sessions){
+    const pid=s.projectId||null,p=projects.find(pid);if(q&&!String(s.title||"").toLowerCase().includes(q)&&!String(p?.name||"").toLowerCase().includes(q))continue;
+    if(!grouped.has(pid))grouped.set(pid,[]);grouped.get(pid).push(s);
+  }
+  for(const [pid,list] of grouped){
+    const pr=projects.find(pid),heading=document.createElement("div");heading.className="mobileProjectGroup";heading.textContent=pid?(pr?.name||"Projeto vinculado"):"Sem projeto";root.append(heading);
+    for(const s of list){const b=document.createElement("button");b.className="sessionRow"+(s.id===state.current?" active":"");b.textContent=(s.liveActive||s.inFlight?"● ":"")+(s.title||"Conversa");b.onclick=()=>openSession(s.id,true,pid).catch(projectError);root.append(b);}
+  }
+}
+async function openSession(id,userAction=true,expected=undefined){
+  if(userAction&&(state.streaming||state.sending))throw Error("Aguarde o envio em andamento.");
+  const seq=++state.sessionSequence,oldId=state.current;if(userAction)state.loading=true;
+  try{
+    const summary=state.sessions.find(x=>x.id===id);
+    const s=await (await api("/api/sessions/"+encodeURIComponent(id))).json();
+    if(seq!==state.sessionSequence)return;
+    if(s.id!==id||expected!==undefined&&(s.projectId||null)!==expected)throw Error("A conversa mudou de projeto. Atualize a lista antes de abrir.");
+    if(summary)s.liveActive=!!summary.liveActive;
+    const changed=oldId!==id||state.explicitNew||(state.session?.id===id&&((state.session.projectId||null)!==(s.projectId||null)||(state.session.projectAssignedAt||"")!==(s.projectAssignedAt||"")));
+    if(changed){saveCurrentDraft();state.newProjectId=null;state.explicitNew=false;state.current=id;state.session=s;}
+    const last=s.messages?.[s.messages.length-1],sig=JSON.stringify([s.id,s.projectId||null,s.projectAssignedAt,s.messages?.length,last?.text,last?.attachments,last?.replyTo,s.liveActive,s.taskList,(s.agents||[]).map(a=>[a.id,a.status,a.events?.length])]);
+    if(sig!==state.renderSig||$("chat").childElementCount===0){state.renderSig=sig;renderSession(s);}
+    if(changed)restoreCurrentDraft();
+    if(state.reply&&(state.reply.ref.sessionId!==id||state.reply.ref.projectId!==(s.projectId||null)))clearReply();
+    renderSessions();contextLabel();if(userAction)closeSidebar();
+  }finally{if(seq===state.sessionSequence)state.loading=false;}
+}
 function renderSession(s){
-  state.session=s;
-  state.current=s?.id||state.current;
-  setSlashCommands(s?.slashCommands);
-  setAgents(s?.agents||[]);
-  $("conversationTitle").textContent=s?.title||"Novo chat";
-  $("chat").replaceChildren();
-  state.assistant=null;
-  state.progress=null;
+  state.session=s;state.current=s?.id||null;
+  setSlashCommands(s?.slashCommands);setAgents(s?.agents||[]);
+  $("conversationTitle").textContent=s?.title||"Nova conversa";
+  $("chat").replaceChildren();state.assistant=null;state.progress=null;
   if(!s?.messages?.length){
     $("chat").innerHTML='<div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png"><h2>Seu trabalho continua aqui.</h2><p>Mesmo Noctan, agora no celular.</p></div>';
-  }else{
-    for(const m of s.messages)addMsg(m.role,m.text,m.attachments||[]);
-  }
+  }else{for(const [index,m] of s.messages.entries())addMsg(m.role,m.text,m.attachments||[],m,index);}
   renderTaskList(s?.taskList||[]);
-  const active=!!s?.liveActive;
-  $("stopBtn").classList.toggle("hidden",!active);
-  if(active){
-    progress("Pensando...");
-  }else{
-    $("runStatus").textContent="Aguardando mensagem";
-  }
-  $("chat").scrollTop=$("chat").scrollHeight;
+  const active=!!s?.liveActive;$("stopBtn").classList.toggle("hidden",!active);
+  if(active)progress("Pensando...");else $("runStatus").textContent="Aguardando mensagem";
+  $("chat").scrollTop=$("chat").scrollHeight;contextLabel();
 }
-async function loadSessions(keep=true){state.sessions=await (await api("/api/sessions-summary")).json();const prev=state.current;if(keep&&prev&&state.sessions.some(x=>x.id===prev))state.current=prev;else if(!state.current&&state.sessions.length)state.current=state.sessions[0].id;renderSessions();if(state.current)await openSession(state.current);else renderSession({id:null,messages:[]})}
+async function refreshSessionSummaries(){const epoch=state.connectionEpoch;let rows;try{rows=await (await api("/api/sessions-summary")).json();}catch(error){assertConnection(epoch);throw error;}assertConnection(epoch);if(!Array.isArray(rows))throw Error("Lista inválida.");state.sessions=rows;renderSessions();}
+async function loadSessions(keep=true){
+  const epoch=state.connectionEpoch;
+  await refreshSessionSummaries();assertConnection(epoch);
+  if(state.loading||state.streaming)return;
+  if(state.current&&state.sessions.some(x=>x.id===state.current)){await openSession(state.current,false);return;}
+  if(!state.explicitNew&&state.sessions.length){await openSession(state.sessions[0].id,false,state.sessions[0].projectId||null);return;}
+  if(!state.explicitNew)renderSession({id:null,messages:[]});
+}
 function modelName(v){return ({opus:"Opus 5.5",fable:"Fable 5.1",sonnet:"Sonnet 5.5",haiku:"Haiku 5.5"}[v]||v)}
 function effortName(v){return ({low:"Baixo",medium:"Médio",high:"Alto"}[v]||v)}
-function syncProviderModels(){const provider=$("providerSelect").value;for(const option of $("modelSelect").options)option.hidden=option.dataset.provider!==provider;const configured=provider==="openai"?(state.config?.openaiModel||"gpt-5.4"):(state.config?.anthropicModel||state.config?.model||"sonnet");$("modelSelect").value=configured}
-async function refreshStatus(){try{const st=await (await api("/api/status")).json();state.config=st.config;const provider=st.config.provider==="openai"?"openai":"anthropic",model=provider==="openai"?(st.config.openaiModel||"gpt-5.4"):(st.config.anthropicModel||st.config.model||"sonnet"),effort=st.config.effort||"medium";$("providerSelect").value=provider;syncProviderModels();$("modelSelect").value=model;$("effortSelect").value=effort;$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName(effort);const pc=st.discovery?.pcController;setStatus(true,pc?.localConnected?"PC Controller conectado · "+(pc.localToolCount||0)+" ferramentas":"Noctan conectado")}catch(e){setStatus(false,"Reconectando…")}}
-async function saveConfig(){if(!state.config)return;const provider=$("providerSelect").value,model=$("modelSelect").value;state.config={...state.config,provider,effort:$("effortSelect").value,...(provider==="openai"?{openaiModel:model}:{anthropicModel:model,model})};await api("/api/config",{method:"PUT",body:JSON.stringify(state.config)});$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName($("effortSelect").value)}
+function syncProviderModels(){const provider=$("providerSelect").value;const configured=provider==="openai"?(state.config?.openaiModel||"gpt-5.4"):(state.config?.anthropicModel||state.config?.model||"sonnet");const select=$("modelSelect");if(![...select.options].some(o=>o.value===configured&&o.dataset.provider===provider)){const option=document.createElement("option");option.value=configured;option.dataset.provider=provider;option.textContent=modelName(configured);select.append(option);}for(const option of select.options)option.hidden=option.dataset.provider!==provider;select.value=configured}
+async function refreshStatus(){const epoch=state.connectionEpoch;try{const st=await (await api("/api/status")).json();assertConnection(epoch);state.config=st.config;const provider=st.config.provider==="openai"?"openai":"anthropic",model=provider==="openai"?(st.config.openaiModel||"gpt-5.4"):(st.config.anthropicModel||st.config.model||"sonnet"),effort=st.config.effort||"medium";$("providerSelect").value=provider;syncProviderModels();$("modelSelect").value=model;$("effortSelect").value=effort;$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName(effort);const pc=st.discovery?.pcController;setStatus(true,pc?.localConnected?"PC Controller conectado · "+(pc.localToolCount||0)+" ferramentas":"Noctan conectado")}catch(e){assertConnection(epoch);setStatus(false,"Reconectando…");throw e;}}
+async function saveConfig(){if(!state.config)return;const epoch=state.connectionEpoch,provider=$("providerSelect").value,model=$("modelSelect").value;state.config={...state.config,provider,effort:$("effortSelect").value,...(provider==="openai"?{openaiModel:model}:{anthropicModel:model,model})};await api("/api/config",{method:"PUT",body:JSON.stringify(state.config)});assertConnection(epoch);$("modelLabel").textContent=modelName(model);$("effortLabel").textContent=effortName($("effortSelect").value)}
 function fileToDataUrl(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({name:file.name,type:file.type,dataUrl:r.result});r.onerror=()=>reject(r.error);r.readAsDataURL(file)})}
-async function addFiles(files){for(const f of [...files].slice(0,5-state.pending.length)){if(f.size>20000000){addMsg("system",f.name+" é maior que 20 MB");continue}state.pending.push(await fileToDataUrl(f))}renderPending()}
+async function addFiles(files){const epoch=state.connectionEpoch,key=draftKey(),owns=()=>connectionCurrent(epoch)&&draftKey()===key;for(const f of [...files].slice(0,5-state.pending.length)){if(!owns())return;if(f.size>20000000){addMsg("system",f.name+" é maior que 20 MB");continue}let attachment;try{attachment=await fileToDataUrl(f);}catch(error){if(!owns())return;throw error;}if(!owns())return;state.pending.push(attachment)}if(owns())renderPending()}
 function renderPending(){$("attachmentTray").replaceChildren();state.pending.forEach((a,i)=>{const d=document.createElement("div");d.className="att";if(a.type.startsWith("image/")){const img=document.createElement("img");img.src=a.dataUrl;img.onclick=()=>{$("previewImage").src=a.dataUrl;$("previewDialog").showModal()};d.append(img)}else d.textContent=(a.name.split(".").pop()||"FILE").toUpperCase();const x=document.createElement("button");x.className="x";x.textContent="×";x.onclick=e=>{e.stopPropagation();state.pending.splice(i,1);renderPending()};d.append(x);$("attachmentTray").append(d)})}
 function approvalCard(data){const d=document.createElement("div");d.className="approval";d.innerHTML="<b>Permissão solicitada: "+escapeHtml(data.tool)+"</b><pre>"+escapeHtml(JSON.stringify(data.input,null,2))+"</pre><div class=actions></div>";for(const [label,allow,all,bypass] of [["Permitir",true,false,false],["Permitir tudo",true,true,false],["Bypass all permissions",true,true,true],["Negar",false,false,false]]){const b=document.createElement("button");b.textContent=label;if(all)b.className="allowAll";b.onclick=async()=>{await api("/api/approve",{method:"POST",body:JSON.stringify({id:data.id,allow,allowAll:all,bypassAll:bypass})});d.remove()};d.querySelector(".actions").append(b)}$("chat").append(d);$("chat").scrollTop=$("chat").scrollHeight}
 function progress(text){if(!state.progress||!state.progress.isConnected){state.progress=document.createElement("div");state.progress.className="progress";$("chat").append(state.progress)}state.progress.textContent=text;$("runStatus").textContent=text;$("chat").scrollTop=$("chat").scrollHeight}
 function renderTaskList(tasks){let card=$("mobileTaskList");if(card)card.remove();if(!Array.isArray(tasks)||!tasks.length)return;card=document.createElement("div");card.id="mobileTaskList";card.className="mobileTaskList";for(const task of tasks){const status=task.status==="completed"?"done":task.status==="in_progress"?"active":"pending",row=document.createElement("div");row.className="mobileTask "+status;row.textContent=(status==="done"?"✓ ":status==="active"?"◌ ":"○ ")+(status==="active"?(task.activeText||task.text):(task.text||"Tarefa"));card.append(row)}$("chat").append(card);$("chat").scrollTop=$("chat").scrollHeight}
-function parsePacket(packet){let event="",data="";for(const raw of packet.split(String.fromCharCode(10))){const line=raw.trim();if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim()}if(!event)return;let obj={};try{obj=JSON.parse(data||"{}")}catch{}if(event==="agent"){upsertAgent(obj.agent);return}if(event==="tasks"){renderTaskList(obj.tasks);return}if(event==="start"){state.current=obj.sessionId;state.streaming=true;$("stopBtn").classList.remove("hidden");progress("Agente em execução")}else if(event==="commands"||event==="init"){setSlashCommands(obj.commands);renderSlashMenu()}else if(event==="text"){if(!state.assistant)state.assistant=addMsg("assistant","");state.assistant.rawText+=(state.assistant.rawText?String.fromCharCode(10):"")+String(obj.text||"");renderMarkdown(state.assistant,state.assistant.rawText);$("chat").scrollTop=$("chat").scrollHeight}else if(event==="tool")progress("Usando ferramenta: "+obj.name);else if(event==="approval"){approvalCard(obj);progress("Aguardando autorização")}else if(event==="notice")progress(obj.text||"Atualização");else if(event==="error")addMsg("system","Erro: "+(obj.error||"desconhecido"));else if(event==="done"){state.streaming=false;$("stopBtn").classList.add("hidden");state.progress?.remove();state.progress=null;state.assistant=null;$("runStatus").textContent="Aguardando mensagem";loadSessions(true).catch(()=>{})}}
+function parsePacket(packet){let event="",data="";for(const raw of packet.split(String.fromCharCode(10))){const line=raw.trim();if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim()}if(!event)return;let obj={};try{obj=JSON.parse(data||"{}")}catch{}if(event==="agent"){upsertAgent(obj.agent);return}if(event==="tasks"){renderTaskList(obj.tasks);return}if(event==="start"){state.current=obj.sessionId;state.explicitNew=false;state.streaming=true;state.sending=false;state.drafts.delete("new"+(state.newProjectId?":project:"+state.newProjectId:""));state.newProjectId=null;$("stopBtn").classList.remove("hidden");progress("Agente em execução")}else if(event==="commands"||event==="init"){setSlashCommands(obj.commands);renderSlashMenu()}else if(event==="text"){if(!state.assistant)state.assistant=addMsg("assistant","");state.assistant.rawText+=(state.assistant.rawText?String.fromCharCode(10):"")+String(obj.text||"");renderMarkdown(state.assistant,state.assistant.rawText);$("chat").scrollTop=$("chat").scrollHeight}else if(event==="tool")progress("Usando ferramenta: "+obj.name);else if(event==="approval"){approvalCard(obj);progress("Aguardando autorização")}else if(event==="notice")progress(obj.text||"Atualização");else if(event==="error")addMsg("system","Erro: "+(obj.error||"desconhecido"));else if(event==="done"){state.streaming=false;$("stopBtn").classList.add("hidden");state.progress?.remove();state.progress=null;state.assistant=null;$("runStatus").textContent="Aguardando mensagem";loadSessions(true).catch(()=>{})}}
 async function streamRun(body){
+  const epoch=state.connectionEpoch;
   state.streaming=true;
   state.assistant=null;
   progress("Iniciando...");
@@ -145,8 +265,9 @@ async function streamRun(body){
       headers:authHeaders({"content-type":"application/json"}),
       body:JSON.stringify(body)
     });
+    assertConnection(epoch);
     if(!res.ok){
-      const j=await res.json().catch(()=>({}));
+      const j=await res.json().catch(()=>({}));assertConnection(epoch);
       const error=Error(j.error||("Falha ao iniciar ("+res.status+")"));
       error.status=res.status;
       throw error;
@@ -155,6 +276,7 @@ async function streamRun(body){
     let buf="";
     while(true){
       const part=await reader.read();
+      if(!connectionCurrent(epoch)){await reader.cancel().catch(()=>{});assertConnection(epoch);}
       if(part.done)break;
       buf+=dec.decode(part.value,{stream:true}).replace(/\r\n/g,"\n");
       let i;
@@ -164,67 +286,73 @@ async function streamRun(body){
       }
     }
   }finally{
-    state.streaming=false;
-    state.assistant=null;
-    $("stopBtn").classList.add("hidden");
-    if(state.current)loadSessions(true).catch(()=>{});
+    if(connectionCurrent(epoch)){state.streaming=false;state.assistant=null;$("stopBtn").classList.add("hidden");if(state.current)loadSessions(true).catch(()=>{});}
   }
 }
-async function sendFollowUp(prompt,attachments){
+async function sendFollowUp(prompt,attachments,replyTo,id,scope){
+  const epoch=state.connectionEpoch;
   await api("/api/follow-up",{
     method:"POST",
-    body:JSON.stringify({sessionId:state.current,prompt,attachments})
+    body:JSON.stringify({sessionId:id,prompt,attachments,...scope,...(replyTo?{replyTo}:{})})
   });
-  progress("Pensando...");
+  assertConnection(epoch);if(state.current===id)progress("Pensando...");
 }
 async function send(){
-  const prompt=$("prompt").value.trim(),attachments=[...state.pending];
+  if(state.loading||state.sending||state.streaming&&!state.current)return;
+  const prompt=$("prompt").value.trim(),attachments=[...state.pending],reply=state.reply;
   if(!prompt&&!attachments.length)return;
-  $("prompt").value="";
-  state.pending=[];
-  renderPending();
-  addMsg("user",prompt||"Arquivo anexado",attachments.map(x=>x.name));
-  state.assistant=null;
-
-  const summary=state.sessions.find(x=>x.id===state.current);
-  const active=state.streaming||!!summary?.liveActive||!!state.session?.liveActive;
-  if(active&&state.current){
-    await sendFollowUp(prompt,attachments);
-    return;
-  }
-
+  const id=state.current,key=draftKey(),epoch=state.connectionEpoch;
+  const scope=id?{projectId:state.session?.projectId||null,expectedProjectAssignedAt:state.session?.projectAssignedAt||null}:{projectId:state.newProjectId||null};
+  const replyTo=reply?.ref;
+  if(replyTo&&(replyTo.sessionId!==id||!replyTools.replyMatchesSession(replyTo,state.session))){clearReply();throw Error("A mensagem selecionada não pertence a esta conversa.");}
+  state.sending=true;
+  $("prompt").value="";state.pending=[];clearReply();renderPending();
+  const optimistic=addMsg("user",prompt||"Arquivo anexado",attachments.map(x=>x.name));state.assistant=null;
+  if(reply){const q=document.createElement("div");q.className="mobileReplyQuote";q.textContent=reply.text;optimistic.prepend(q);}
+  const summary=state.sessions.find(x=>x.id===id),active=state.streaming||!!summary?.liveActive||!!state.session?.liveActive;
   try{
-    await streamRun({prompt,sessionId:state.current||null,provider:state.config?.provider==="openai"?"openai":"anthropic",attachments});
-  }catch(error){
-    if(error?.status===409&&state.current&&/existe execu/i.test(String(error.message||""))){
-      await sendFollowUp(prompt,attachments);
-      return;
+    if(active&&id){await sendFollowUp(prompt,attachments,replyTo,id,scope);return;}
+    try{
+      const payload={prompt,sessionId:id||null,provider:state.config?.provider==="openai"?"openai":"anthropic",attachments,...scope,...(replyTo?{replyTo}:{})};
+      await streamRun(payload);
+    }catch(error){
+      assertConnection(epoch);
+      if(error?.status===409&&id&&state.current===id&&/existe execu/i.test(String(error.message||""))){await sendFollowUp(prompt,attachments,replyTo,id,scope);return;}
+      throw error;
     }
+  }catch(error){
+    assertConnection(epoch);
+    optimistic.remove();
+    if(draftKey()===key&&!$("prompt").value&&!state.pending.length){$("prompt").value=prompt;state.pending=attachments;state.reply=reply;renderPending();paintReply();}
+    else state.drafts.set(key,{text:prompt,pending:attachments,reply});
     throw error;
-  }
+  }finally{if(connectionCurrent(epoch))state.sending=false;}
 }
-$("menuBtn").onclick=openSidebar;$("agentsBtn").onclick=openAgents;$("closeAgents").onclick=closeAgents;$("scrim").onclick=closeSidebar;$("sessionSearch").oninput=renderSessions;$("newChat").onclick=()=>{state.current=null;renderSession({id:null,messages:[]});renderSessions();closeSidebar()};
-$("sendBtn").onclick=()=>send().catch(e=>addMsg("system",e.message));$("prompt").addEventListener("input",renderSlashMenu);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send().catch(x=>addMsg("system",x.message))}});
-$("attachBtn").onclick=()=>$("fileInput").click();$("fileInput").onchange=e=>{addFiles(e.target.files).catch(x=>addMsg("system",x.message));e.target.value=""};$("voiceBtn").onclick=()=>{if(window.NoctanNative)window.NoctanNative.startVoice()};window.NoctanVoiceResult=text=>{const p=$("prompt");p.value=(p.value+" "+text).trim();p.focus()};window.NoctanVoiceError=msg=>addMsg("system",msg);
-$("stopBtn").onclick=async()=>{if(!state.current)return;await api("/api/cancel",{method:"POST",body:JSON.stringify({sessionId:state.current})});progress("Parando…")};
-$("settingsBtn").onclick=()=>{$("baseInput").value=state.base;$("tokenInput").value=state.token;$("settingsDialog").showModal()};$("closeSettings").onclick=()=>$("settingsDialog").close();$("saveSettings").onclick=()=>{state.base=$("baseInput").value.trim().replace(/\/$/,"");state.token=$("tokenInput").value.trim();localStorage.setItem("base",state.base);localStorage.setItem("token",state.token);$("settingsDialog").close();boot()};
+$("menuBtn").onclick=openSidebar;$("agentsBtn").onclick=openAgents;$("closeAgents").onclick=closeAgents;$("scrim").onclick=closeSidebar;$("sessionSearch").oninput=renderSessions;$("newChat").onclick=()=>{try{beginNewProject(null)}catch(e){projectError(e)}};
+$("mobileProjectsBtn").onclick=()=>projects.showDirectory().catch(projectError);$("mobileMoveBtn").onclick=()=>showMove().catch(projectError);$("mobileMoveCancel").onclick=()=>$("mobileMoveDialog").close();$("mobileReplyClear").onclick=clearReply;
+$("sendBtn").onclick=()=>send().catch(projectError);$("prompt").addEventListener("input",renderSlashMenu);$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send().catch(projectError)}});
+$("attachBtn").onclick=()=>$("fileInput").click();$("fileInput").onchange=e=>{addFiles(e.target.files).catch(x=>addMsg("system",x.message));e.target.value=""};$("voiceBtn").onclick=()=>{if(window.NoctanNative){voiceScope={epoch:state.connectionEpoch,key:draftKey()};window.NoctanNative.startVoice()}};function ownVoice(){const scope=voiceScope;voiceScope=null;return scope&&connectionCurrent(scope.epoch)&&scope.key===draftKey();}window.NoctanVoiceResult=text=>{if(!ownVoice())return;const p=$("prompt");p.value=(p.value+" "+text).trim();p.focus()};window.NoctanVoiceError=msg=>{if(ownVoice())addMsg("system",msg)};
+$("stopBtn").onclick=async()=>{if(!state.current)return;const epoch=state.connectionEpoch,id=state.current;try{await api("/api/cancel",{method:"POST",body:JSON.stringify({sessionId:id})});if(connectionCurrent(epoch)&&state.current===id)progress("Parando…");}catch(error){if(connectionCurrent(epoch))projectError(error);}};
+$("settingsBtn").onclick=()=>{$("baseInput").value=state.base;$("tokenInput").value=state.token;$("settingsDialog").showModal()};$("closeSettings").onclick=()=>$("settingsDialog").close();$("saveSettings").onclick=()=>{if(state.streaming||state.sending){projectError(Error("Aguarde o envio antes de trocar a conexão."));return;}resetConnection($("baseInput").value.trim().replace(/\/$/,""),$("tokenInput").value.trim());localStorage.setItem("base",state.base);localStorage.setItem("token",state.token);$("settingsDialog").close();boot()};
 $("modelBtn").onclick=()=>$("modelDialog").showModal();$("closeModel").onclick=()=>$("modelDialog").close();$("saveModel").onclick=async()=>{await saveConfig();$("modelDialog").close()};
 $("providerSelect").onchange=syncProviderModels;
 $("closePreview").onclick=()=>$("previewDialog").close();$("previewDialog").onclick=e=>{if(e.target===$("previewDialog"))$("previewDialog").close()};let previewScale=1;function setPreviewScale(next){previewScale=Math.min(5,Math.max(.25,next));$("previewImage").style.transform="scale("+previewScale+")";$("zoomReset").textContent=Math.round(previewScale*100)+"%"}$("zoomOut").onclick=()=>setPreviewScale(previewScale-.25);$("zoomIn").onclick=()=>setPreviewScale(previewScale+.25);$("zoomReset").onclick=()=>setPreviewScale(1);$("previewImage").ondblclick=()=>setPreviewScale(previewScale===1?2:1);
-async function tryDefaultConnection(){if(!DEFAULT_BASE||DEFAULT_BASE===state.base)return false;const previousBase=state.base,previousToken=state.token;state.base=DEFAULT_BASE.replace(/\/$/,"");state.token=DEFAULT_TOKEN;try{await refreshStatus();localStorage.setItem("base",state.base);localStorage.setItem("token",state.token);return true}catch{state.base=previousBase;state.token=previousToken;return false}}
+async function tryDefaultConnection(){if(!DEFAULT_BASE||DEFAULT_BASE===state.base)return {connected:false,epoch:state.connectionEpoch};const previousBase=state.base,previousToken=state.token;resetConnection(DEFAULT_BASE.replace(/\/$/,""),DEFAULT_TOKEN);const epoch=state.connectionEpoch;try{await refreshStatus();assertConnection(epoch);rememberConnection();return {connected:true,epoch}}catch(error){if(!connectionCurrent(epoch))throw error;resetConnection(previousBase,previousToken);return {connected:false,epoch:state.connectionEpoch}}}
 // Guarda o pareamento que funcionou: um APK novo da Release (sem pareamento embutido) continua achando o PC.
 function rememberConnection(){if(state.base&&state.token){localStorage.setItem("base",state.base);localStorage.setItem("token",state.token)}}
 if(window.NoctanNative&&window.NoctanNative.getVersion)$("appVersion").textContent="v"+window.NoctanNative.getVersion();
-async function boot(){setStatus(false,"Conectando…");try{await refreshStatus();rememberConnection();await loadSessions(false)}catch(e){if(await tryDefaultConnection()){await loadSessions(false);return}setStatus(false,"PC não encontrado");state.renderSig=null;$("chat").innerHTML='<div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png"><h2>PC não encontrado</h2><p>Puxe para baixo para tentar novamente ou abra ⚙ se o endereço do PC mudou.</p></div>'}}
-async function resyncAfterResume(){state.streaming=false;state.assistant=null;setStatus(false,"Procurando o PC…",true);try{await refreshStatus();rememberConnection();await loadSessions(true);return true}catch(e){if(await tryDefaultConnection()){await loadSessions(true);return true}setStatus(false,"PC não encontrado");return false}}
-let pullStart=0,pullActive=false,pullBusy=false;const pull=$("pullRefresh"),chat=$("chat");
-chat.addEventListener("touchstart",e=>{if(chat.scrollTop<=0&&!pullBusy){pullStart=e.touches[0].clientY;pullActive=true}},{passive:true});
-chat.addEventListener("touchmove",e=>{if(!pullActive)return;const distance=e.touches[0].clientY-pullStart;if(distance>24)pull.classList.add("show");pull.querySelector("span").textContent=distance>78?"Solte para atualizar":"Puxe para atualizar"},{passive:true});
-chat.addEventListener("touchend",async e=>{if(!pullActive)return;const distance=(e.changedTouches[0]?.clientY||pullStart)-pullStart;pullActive=false;if(distance<=78){pull.classList.remove("show");return}pullBusy=true;pull.classList.add("show","loading");pull.querySelector("span").textContent="Procurando o PC…";const connected=await resyncAfterResume();pullBusy=false;pull.classList.remove("loading");pull.querySelector("span").textContent=connected?"PC conectado":"PC não encontrado";setTimeout(()=>pull.classList.remove("show"),850)});
+async function boot(){const epoch=state.connectionEpoch;setStatus(false,"Conectando…");try{await refreshStatus();assertConnection(epoch);rememberConnection();await projects.refreshList();assertConnection(epoch);await loadSessions(false)}catch(e){if(!connectionCurrent(epoch))return;try{const result=await tryDefaultConnection();const fallbackEpoch=result.epoch;assertConnection(fallbackEpoch);if(result.connected){await projects.refreshList();assertConnection(fallbackEpoch);await loadSessions(false);return}}catch{return}setStatus(false,"PC não encontrado");state.renderSig=null;$("chat").innerHTML='<div class="welcome"><img src="file:///android_res/drawable/noctan_mark.png"><h2>PC não encontrado</h2><p>Puxe para baixo para tentar novamente ou abra ⚙ se o endereço do PC mudou.</p></div>'}}
+async function resyncAfterResume(){if(state.streaming||state.sending)return false;const epoch=state.connectionEpoch;state.assistant=null;setStatus(false,"Procurando o PC…",true);try{await refreshStatus();assertConnection(epoch);rememberConnection();await projects.refreshList();assertConnection(epoch);await loadSessions(true);assertConnection(epoch);return true}catch(e){if(!connectionCurrent(epoch))return false;try{const result=await tryDefaultConnection();const fallbackEpoch=result.epoch;assertConnection(fallbackEpoch);if(result.connected){await projects.refreshList();assertConnection(fallbackEpoch);await loadSessions(true);assertConnection(fallbackEpoch);return true}}catch{return false}setStatus(false,"PC não encontrado");return false}}
+let pullStart=0,pullX=0,pullActive=false,pullBusy=false;const pull=$("pullRefresh"),chat=$("chat");
+chat.addEventListener("touchstart",e=>{if(chat.scrollTop<=0&&!pullBusy){pullStart=e.touches[0].clientY;pullX=e.touches[0].clientX;pullActive=true}},{passive:true});
+chat.addEventListener("touchmove",e=>{if(!pullActive)return;const distance=e.touches[0].clientY-pullStart,dx=e.touches[0].clientX-pullX;if(Math.abs(dx)>24&&Math.abs(dx)>1.4*Math.abs(distance)){pullActive=false;pull.classList.remove("show");return;}if(distance>24)pull.classList.add("show");pull.querySelector("span").textContent=distance>78?"Solte para atualizar":"Puxe para atualizar"},{passive:true});
+chat.addEventListener("touchend",async e=>{if(!pullActive)return;const distance=(e.changedTouches[0]?.clientY||pullStart)-pullStart;pullActive=false;if(distance<=78){pull.classList.remove("show");return}const epoch=state.connectionEpoch;pullBusy=true;pull.classList.add("show","loading");pull.querySelector("span").textContent="Procurando o PC…";const connected=await resyncAfterResume();if(!connectionCurrent(epoch))return;pullBusy=false;pull.classList.remove("loading");pull.querySelector("span").textContent=connected?"PC conectado":"PC não encontrado";setTimeout(()=>{if(connectionCurrent(epoch))pull.classList.remove("show")},850)});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")resyncAfterResume()});window.addEventListener("pageshow",()=>resyncAfterResume());window.addEventListener("online",()=>resyncAfterResume());window.NoctanAppResumed=()=>resyncAfterResume();
-window.NoctanHandleBack=()=>{if(!$("agentsPanel").classList.contains("hidden")){closeAgents();return true}if($("sidebar").classList.contains("open")){closeSidebar();return true}if($("settingsDialog").open){$("settingsDialog").close();return true}if($("modelDialog").open){$("modelDialog").close();return true}return false};
-boot();setInterval(async()=>{try{await refreshStatus();if(!state.streaming&&state.current)await loadSessions(true)}catch(e){setStatus(false,"Reconectando…")}},1000);
+window.NoctanHandleBack=()=>{if($("previewDialog").open){$("previewDialog").close();return true}if($("mobileMoveDialog").open){$("mobileMoveDialog").close();return true}if($("mobileProjectEditor").open){$("mobileProjectEditor").close();return true}if(projects.isOpen()){projects.close();return true}if(!$("agentsPanel").classList.contains("hidden")){closeAgents();return true}if($("sidebar").classList.contains("open")){closeSidebar();return true}if($("settingsDialog").open){$("settingsDialog").close();return true}if($("modelDialog").open){$("modelDialog").close();return true}return false};
+boot();let mobileRefresh=0,pollingEpoch=null,mobileRefreshEpoch=-1;
+setInterval(async function pollMobile(){const epoch=state.connectionEpoch;if(pollingEpoch===epoch)return;pollingEpoch=epoch;try{await refreshStatus();assertConnection(epoch);if(mobileRefreshEpoch!==epoch||Date.now()>mobileRefresh){mobileRefreshEpoch=epoch;mobileRefresh=Date.now()+15000;await projects.refreshList();assertConnection(epoch);contextLabel();}if(projects.isOpen()){await projects.refreshBoard();assertConnection(epoch);}if(!state.streaming&&state.current&&!state.loading&&!state.sending)await loadSessions(true)}catch(e){if(connectionCurrent(epoch))setStatus(false,"Reconectando…")}finally{if(pollingEpoch===epoch)pollingEpoch=null}},1000);
 </script>
 </body>
 </html>
+
 

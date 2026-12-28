@@ -25,6 +25,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
+import android.view.WindowManager;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -33,13 +35,16 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER = 2001;
     private static final int VOICE_REQUEST = 2002;
     private static final int AUDIO_PERMISSION = 2003;
+    private static final int SAVE_ARTIFACT = 2004;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private byte[] pendingArtifact;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         webView = new WebView(this);
         setContentView(webView);
@@ -51,10 +56,19 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " NoctanMobile/1.0.32");
+        settings.setUserAgentString(settings.getUserAgentString() + " NoctanMobile/" + BuildConfig.VERSION_NAME);
 
         webView.addJavascriptInterface(new NativeBridge(), "NoctanNative");
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            // The native bridge includes pairing information. Never let an
+            // external page navigate into this bridge-bearing WebView.
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                return !r.getUrl().toString().equals("file:///android_asset/index.html");
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                return !"file:///android_asset/index.html".equals(url);
+            }
+        });
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -257,6 +271,38 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void openGitHubPr(String url) {
+            if (url == null || !url.matches("^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]{0,9}$")) return;
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (Exception ignored) { Toast.makeText(MainActivity.this,"Não foi possível abrir o PR.",Toast.LENGTH_LONG).show(); }
+            });
+        }
+
+        // Bytes have already been fetched through the authenticated gateway.
+        // Explicit Android file picker chooses the destination; no external URL
+        // or path is opened, and no token is written to the file.
+        @JavascriptInterface
+        public void saveArtifact(String name, String encoded) {
+            if (name == null || !name.matches("^[A-Za-z0-9._-]{1,250}$") || ".".equals(name) || "..".equals(name) ||
+                encoded == null || encoded.length() > 27962032) return;
+            byte[] bytes;
+            try { bytes=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT); }
+            catch (IllegalArgumentException error) { return; }
+            if(bytes.length>20*1024*1024)return;
+            runOnUiThread(() -> {
+                if(pendingArtifact!=null){Toast.makeText(MainActivity.this,"Conclua o download anterior.",Toast.LENGTH_SHORT).show();return;}
+                pendingArtifact=bytes;
+                Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("application/octet-stream");
+                picker.putExtra(Intent.EXTRA_TITLE,name);
+                try {startActivityForResult(picker,SAVE_ARTIFACT);}
+                catch(Exception error){pendingArtifact=null;Toast.makeText(MainActivity.this,"Não foi possível escolher o destino.",Toast.LENGTH_LONG).show();}
+            });
+        }
+
+        @JavascriptInterface
         public void openAppSettings() {
             runOnUiThread(() -> {
                 Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
@@ -286,6 +332,20 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
+        if(requestCode==SAVE_ARTIFACT) {
+            final byte[] bytes=pendingArtifact;pendingArtifact=null;
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&bytes!=null) {
+                final Uri dest=data.getData();
+                new Thread(() -> {
+                    try(OutputStream out=getContentResolver().openOutputStream(dest,"w")) {
+                        if(out==null)throw new java.io.IOException("Destino indisponível");
+                        out.write(bytes);
+                        runOnUiThread(()->Toast.makeText(this,"Artefato salvo.",Toast.LENGTH_SHORT).show());
+                    }catch(Exception error){runOnUiThread(()->Toast.makeText(this,"Não foi possível salvar.",Toast.LENGTH_LONG).show());}
+                }).start();
+            }
+            return;
+        }
         if (requestCode == FILE_CHOOSER) {
             if (fileCallback == null) return;
             ArrayList<Uri> uris = new ArrayList<>();
