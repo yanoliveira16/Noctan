@@ -8,8 +8,12 @@ test('history is taken only from the active session',()=>{
  assert.doesNotMatch(s,/state\.sessions\.flatMap/);
  assert.match(s,/setPromptHistory\(s\)/);
 });
-test('new chat clears prompt history and draft',()=>{
- const block=s.slice(s.indexOf('function newSession()'),s.indexOf('let thinkingTimer'));
+test('new chat clears sent history and restores only its own draft',()=>{
+ const start=s.indexOf('function newSession('),end=s.indexOf('let assistantSegmentEpoch',start);
+ assert.ok(start>=0&&end>start);
+ const block=s.slice(start,end);
  assert.match(block,/setPromptHistory\(null\)/);
- assert.match(block,/\$\("prompt"\)\.value = ""/);
+ assert.match(block,/state\.currentProjectId = projectId \|\| null/);
+ assert.match(block,/restoreDraft\(draftKeyForProject\(state.currentProjectId\)\)/);
+ assert.doesNotMatch(block,/promptDrafts\s*=\s*\{\}/);
 });
