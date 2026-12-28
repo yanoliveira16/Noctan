@@ -1,9 +1,12 @@
+import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
 const $ = (id) => document.getElementById(id);
 let state = {
   config: {},
   discovery: {},
   sessions: [],
   current: null,
+  currentProjectId: null,
+  loadingSession: false,
   running: false,
   remoteRunning: false,
   renderedMessageCount: 0,
@@ -270,15 +273,18 @@ function appendMessageAttachments(element, attachments, altText) {
   element.append(gallery);
 }
 async function editUserMessage(index, currentText) {
-  if (state.running) { alert("Aguarde a execução atual terminar para editar essa mensagem."); return; }
+  const editSessionId = state.current, editEpoch = viewEpoch;
+  if (state.running || state.remoteRunning || state.loadingSession) { alert("Aguarde a execução atual terminar para editar essa mensagem."); return; }
   if (!state.current) return;
   const next = window.prompt("Editar mensagem:", currentText);
   if (next === null || !next.trim() || next.trim() === currentText.trim()) return;
-  await request("/api/sessions/" + encodeURIComponent(state.current) + "/messages/" + index, {
+  await request("/api/sessions/" + encodeURIComponent(editSessionId) + "/messages/" + index, {
     method: "PATCH", body: JSON.stringify({ text: next.trim() })
   });
+  if (state.current !== editSessionId || viewEpoch !== editEpoch) return;
+  await loadSession(editSessionId);
+  if (state.current !== editSessionId || state.loadingSession || viewEpoch !== editEpoch + 1) return;
   state.editReplayIndex = index;
-  await loadSession(state.current);
   $("prompt").value = next.trim();
   await send();
 }
@@ -344,7 +350,7 @@ function renderAttachments() {
     remove.title = "Remover arquivo";
     remove.onclick = () => {
       state.attachments.splice(index, 1);
-      renderAttachments();
+      saveDraft(); renderAttachments();
     };
     card.append(preview, remove);
     tray.append(card);
@@ -353,9 +359,12 @@ function renderAttachments() {
 }
 
 async function addFiles(files) {
-  for (const file of [...files].slice(0, 5 - state.attachments.length)) {
+  if (state.loadingSession) return;
+  const owner = draftKey || draftKeyForProject(state.currentProjectId);
+  const previous = attachmentDrafts.get(owner) || state.attachments;
+  for (const file of [...files].slice(0, 5 - previous.length)) {
     if (file.size > 20_000_000) {
-      message("system", file.name + " \u00e9 maior que 20 MB.");
+      if (draftKey === owner) message("system", file.name + " \u00e9 maior que 20 MB.");
       continue;
     }
     const dataUrl = await new Promise((resolve, reject) => {
@@ -364,7 +373,9 @@ async function addFiles(files) {
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(file);
     });
-    state.attachments.push({ name: file.name || "arquivo", type: file.type || "application/octet-stream", dataUrl });
+    const item = { name: file.name || "arquivo", type: file.type || "application/octet-stream", dataUrl };
+    if (draftKey === owner && !state.loadingSession) { if (state.attachments.length < 5) state.attachments.push(item); saveDraft(); }
+    else { const owned = attachmentDrafts.get(owner) || []; if (owned.length < 5) attachmentDrafts.set(owner, [...owned, item]); }
   }
   renderAttachments();
 }
@@ -378,33 +389,7 @@ async function deleteSession(id, title) {
   if (state.current === id) newSession();
   await refresh();
 }
-function updateSessions() {
-  const el = $("sessions");
-  el.replaceChildren();
-  const term = $("sessionSearch").value.trim().toLowerCase();
-  for (const s of state.sessions.filter(
-    (item) => !term || item.title.toLowerCase().includes(term),
-  )) {
-    const row = document.createElement("div");
-    row.className = "sessionRow" + (state.current === s.id ? " active" : "");
-    const b = document.createElement("button");
-    b.className = "session";
-    b.textContent = "💬 " + s.title;
-    b.onclick = () => loadSession(s.id);
-    const del = document.createElement("button");
-    del.className = "sessionDelete";
-    del.type = "button";
-    del.title = "Apagar conversa";
-    del.setAttribute("aria-label", "Apagar conversa");
-    del.textContent = "×";
-    del.onclick = (event) => {
-      event.stopPropagation();
-      deleteSession(s.id, s.title).catch(error => alert(error.message));
-    };
-    row.append(b, del);
-    el.append(row);
-  }
-}
+function updateSessions() { projectView.render(); }
 function totalLocalSpend() {
   return state.sessions.reduce(
     (sum, session) =>
@@ -537,6 +522,9 @@ async function refresh() {
   micServerPreferenceInitialized = true;
   state.discovery = d.discovery;
   state.sessions = await request("/api/sessions");
+  const currentProjectSession = state.sessions.find(s => s.id === state.current);
+  if (currentProjectSession) state.currentProjectId = projectIdFromSession(currentProjectSession);
+  await projectView.refresh();
   // Session-specific history: never include prompts from other conversations.
   if (state.current) {
     const currentSession = state.sessions.find(s => s.id === state.current);
@@ -549,8 +537,7 @@ async function refresh() {
   $("connection").style.color = selectedConnected
     ? "#3f8f63"
     : "#b56b36";
-  $("workspaceLabel").textContent =
-    d.config.workspace || "Configure seu workspace";
+
   updateProviderUI();
   updateTunnelUI();
   $("effortLabel").textContent = effortLabel(d.config.effort || "medium");
@@ -665,22 +652,24 @@ function renderAgentDetail(agentId) {
 }
 
 async function sendAgentMessage(agentId, prompt) {
-  if (!state.current || !agentId) return;
+  if (!state.current || !agentId || state.loadingSession) return;
+  const sessionId = state.current, epoch = viewEpoch;
+  const ownsAgentView = () => state.current === sessionId && viewEpoch === epoch;
   state.agentSending.add(agentId);
   renderAgentDetail(agentId);
   try {
     if (state.running || state.remoteRunning) {
-      const result = await request(`/api/sessions/${encodeURIComponent(state.current)}/agents/${encodeURIComponent(agentId)}/messages`, {
+      const result = await request(`/api/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/messages`, {
         method: "POST",
         body: JSON.stringify({ prompt }),
       });
-      if (result.agent) upsertSessionAgent(result.agent);
+      if (result.agent && ownsAgentView()) upsertSessionAgent(result.agent);
       return;
     }
     const response = await fetch("/api/run", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId: state.current, provider: "anthropic", prompt, agentTargetId: agentId }),
+      body: JSON.stringify({ sessionId, provider: "anthropic", prompt, agentTargetId: agentId }),
     });
     if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "Não foi possível falar com o agent.");
     const reader=response.body.getReader(), decoder=new TextDecoder();
@@ -692,15 +681,15 @@ async function sendAgentMessage(agentId, prompt) {
         const packet=buffer.slice(0,split); buffer=buffer.slice(split+2);
         const type=packet.match(/^event: (.+)$/m)?.[1]; const line=packet.match(/^data: (.+)$/m)?.[1];
         if(!line)continue; let data; try{data=JSON.parse(line);}catch{continue;}
-        if(type==="agent"&&data.agent)upsertSessionAgent(data.agent);
+        if(type==="agent"&&data.agent&&ownsAgentView())upsertSessionAgent(data.agent);
         if(type==="error")throw Error(data.error||"Erro do agent");
       }
     }
-    const fresh=await request("/api/sessions/"+encodeURIComponent(state.current));
-    setSessionAgents(fresh.agents);
+    const fresh=await request("/api/sessions/"+encodeURIComponent(sessionId));
+    if (ownsAgentView()) setSessionAgents(fresh.agents);
   } finally {
     state.agentSending.delete(agentId);
-    renderAgentDetail(agentId);
+    if (ownsAgentView()) renderAgentDetail(agentId);
   }
 }
 // Authoritative history is separate from sidebar summaries and from the live
@@ -753,6 +742,7 @@ function applySyncedHistory(s, id) {
   if (promptHistoryIndex < 0) sentPrompts = sessionPrompts(s);
   const index = state.sessions.findIndex(item => item.id === id);
   if (index >= 0) state.sessions[index] = { ...state.sessions[index], ...s };
+  if (state.current === id && Object.hasOwn(s, "projectId")) state.currentProjectId = projectIdFromSession(s);
   if (progressUI) keepProgressLast();
   chat.scrollTop = nearBottom ? chat.scrollHeight : scrollTop;
 }
@@ -761,7 +751,7 @@ let historySendVersion = 0;
 let idleHistoryInFlight = false;
 async function syncIdleCurrentHistory(summary) {
   const id = state.current, epoch = viewEpoch, previous = state.historySnapshot, sendVersion = historySendVersion;
-  const stillIdle = () => state.current === id && viewEpoch === epoch && !state.running && !state.remoteRunning &&
+  const stillIdle = () => state.current === id && viewEpoch === epoch && !state.running && !state.remoteRunning && !state.loadingSession &&
     !sendingViews.has(epoch) && historySendVersion === sendVersion && state.agentSending.size === 0 && state.historySnapshot === previous;
   if (!id || idleHistoryInFlight || !stillIdle() || !summaryNeedsHistory(summary, previous)) return;
   idleHistoryInFlight = true;
@@ -824,9 +814,26 @@ async function loadSession(id) {
   if (state.remoteRunning) endProgress();
   state.historySnapshot = null;
   state.remoteRunning = false;
+  state.editReplayIndex = null; state.resumeInterrupted = false;
   state.current = id;
-  const s = await request("/api/sessions/" + encodeURIComponent(id));
+  state.loadingSession = true;
+  draftKey = null; $("prompt").value = ""; state.attachments = []; renderAttachments();
+  state.currentProjectId = projectIdFromSession(state.sessions.find(s => s.id === id));
+  $("send").disabled = true; $("prompt").disabled = true;
+  $("conversationTitle").textContent = "Abrindo conversa...";
+  $("chat").replaceChildren();
+  setSessionAgents([]); $("agentDetail").replaceChildren();
+  show($("pending"), false);
+  updateSessions();
+  let s;
+  try { s = await request("/api/sessions/" + encodeURIComponent(id)); }
+  catch (err) {
+    if (state.current === id && viewEpoch === epoch) { $("conversationTitle").textContent = "Falha ao abrir conversa"; $("runStatus").textContent = "Abra a conversa novamente"; }
+    throw err;
+  }
   if (state.current !== id || viewEpoch !== epoch || state.running) return;
+  state.currentProjectId = projectIdFromSession(s);
+  state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
   setSlashCommands(s.slashCommands);
   setSessionAgents(s.agents);
   state.provider = state.config.provider === "openai" ? "openai" : "anthropic";
@@ -901,17 +908,22 @@ function togglePopover(id) {
 let runAbort = null;
 let viewEpoch = 0;
 // Rascunho por conversa: o que foi digitado e não enviado volta ao reabrir a conversa.
-const promptDrafts = (() => { try { return JSON.parse(localStorage.getItem("noctan.drafts")) || {}; } catch { return {}; } })();
+const promptDrafts = (() => { try { const parsed = JSON.parse(localStorage.getItem("noctan.drafts")) || {}; return Object.assign(Object.create(null), parsed); } catch { return Object.create(null); } })();
+// Attachments are memory-only, isolated by saved session or a project-specific new-chat draft.
+const attachmentDrafts = new Map();
 let draftKey = null; // conversa dona do texto na caixa; null até a primeira tela abrir
 function saveDraft() {
   if (draftKey === null) return;
   const text = $("prompt").value;
   if (text.trim()) promptDrafts[draftKey] = text; else delete promptDrafts[draftKey];
+  if (state.attachments.length) attachmentDrafts.set(draftKey, [...state.attachments]); else attachmentDrafts.delete(draftKey);
   try { localStorage.setItem("noctan.drafts", JSON.stringify(promptDrafts)); } catch {}
 }
 function restoreDraft(key) {
   draftKey = key;
   $("prompt").value = promptDrafts[key] || "";
+  state.attachments = [...(attachmentDrafts.get(key) || [])];
+  renderAttachments();
 }
 function detachRun() {
   if (!state.running) return;
@@ -921,19 +933,25 @@ function detachRun() {
   show($("pending"), false);
   $("runStatus").textContent = "Aguardando mensagem";
 }
-function newSession() {
+function newSession(projectId = null) {
   saveDraft();
+  projectView.showChat();
   viewEpoch += 1;
   detachRun();
   if (state.remoteRunning) endProgress();
   state.current = null;
+  state.currentProjectId = projectId || null;
+  state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
+  show($("agentsPanel"), false); document.querySelector("main")?.classList.remove("agentsOpen");
+  setSessionAgents([]); $("agentDetail").replaceChildren();
+  show($("pending"), false);
   state.remoteRunning = false;
   state.resumeInterrupted = false;
   state.editReplayIndex = null;
   state.renderedMessageCount = 0;
   state.historySnapshot = null;
   setPromptHistory(null);
-  restoreDraft("new");
+  restoreDraft(draftKeyForProject(state.currentProjectId));
   state.cost = 0;
   updateCost();
   $("conversationTitle").textContent = "Novo chat";
@@ -941,6 +959,10 @@ function newSession() {
   const d = document.createElement("div");
   d.className = "welcome";
   d.innerHTML = '<div class="biglogo"><img src="/noctan-mark.png" alt="" /></div><h2>Pronto para qualquer tarefa?</h2><p>O Noctan mant\u00e9m o contexto do workspace e do Vault.</p>';
+  if (state.currentProjectId) {
+    d.querySelector("h2").textContent = projectView.find(state.currentProjectId)?.name || "Novo chat de projeto";
+    d.querySelector("p").textContent = "Esta conversa começa no projeto selecionado, sem misturar o histórico dos outros projetos.";
+  }
   $("chat").append(d);
   updateSessions();
 }
@@ -1245,21 +1267,26 @@ function recoverInterruptedSessionsAtBoot() {
   });
 }
 async function send() {
+  if (state.loadingSession) return;
   const sendingEpoch = viewEpoch;
   sendingViews.set(sendingEpoch, (sendingViews.get(sendingEpoch) || 0) + 1);
   historySendVersion += 1;
   try {
   await stopDictationForSend();
+  if (viewEpoch !== sendingEpoch || state.loadingSession) return;
   const resumeInterrupted = Boolean(state.resumeInterrupted);
   const prompt = resumeInterrupted ? "Retomar execução interrompida" : $("prompt").value.trim();
   const targetSessionId = state.current;
+  const targetProjectId = state.currentProjectId;
   if (!resumeInterrupted && !prompt && !state.attachments.length) return;
   if (targetSessionId && !state.running && !resumeInterrupted) {
-    const live = await request("/api/sessions/" + targetSessionId).catch(() => null);
+    const live = await request("/api/sessions/" + encodeURIComponent(targetSessionId)).catch(() => null);
+    if (viewEpoch !== sendingEpoch || state.current !== targetSessionId) return;
     const wasRemote = state.remoteRunning;
     state.remoteRunning = Boolean(live?.liveActive);
     // Virou execução em segundo plano depois de abrir a conversa: recarrega para ligar o poll (que desenha a mensagem) e o "pensando".
     if (state.remoteRunning && !wasRemote) await loadSession(targetSessionId);
+    if (state.current !== targetSessionId || state.loadingSession) return;
   }
   if ((state.running || state.remoteRunning) && targetSessionId) {
     const attachments = [...state.attachments];
@@ -1267,11 +1294,10 @@ async function send() {
     if (prompt && !resumeInterrupted) { sentPrompts.unshift(prompt); sentPrompts = sentPrompts.slice(0,100); }
     resetPromptNavigation();
     $("prompt").value = "";
-    saveDraft();
     // Em segundo plano quem desenha a mensagem é o poll da sessão; desenhar aqui também duplicava a bolha.
     if (state.running) message("user", prompt || "Arquivo anexado", attachments);
     state.attachments = [];
-    renderAttachments();
+    saveDraft(); renderAttachments();
     assistantSegmentEpoch += 1;
     keepProgressLast();
     try {
@@ -1290,21 +1316,20 @@ async function send() {
   const attachments = [...state.attachments];
   const replayEditIndex = Number.isInteger(state.editReplayIndex) ? state.editReplayIndex : null;
   $("prompt").value = "";
-  saveDraft();
   state.attachments = [];
-  renderAttachments();
+  saveDraft(); renderAttachments();
   if (!state.current) {
     $("chat").replaceChildren();
     $("conversationTitle").textContent = (prompt || "Arquivo anexado").slice(0, 65);
   }
-  if (!resumeInterrupted && replayEditIndex === null) message("user", prompt || "Arquivo anexado", attachments);
+  const unsavedUserBubble = !resumeInterrupted && replayEditIndex === null ? message("user", prompt || "Arquivo anexado", attachments) : null;
   setRunning(true);
   const targetMeta = ensureLiveRunMeta(targetSessionId);
   if (targetMeta) { targetMeta.startedAt = Date.now(); targetMeta.events = []; targetMeta.realStatus = ""; targetMeta.active = true; }
   beginProgress(targetSessionId);
   let streamSessionId = targetSessionId;
   const sendViewEpoch = viewEpoch;
-  const ownsView = () => Boolean(streamSessionId && state.current === streamSessionId);
+  const ownsView = () => streamSessionId ? state.current === streamSessionId : viewEpoch === sendViewEpoch && !state.current;
   let response = null;
   let assistant = null;
   let assistantSegmentSeen = assistantSegmentEpoch - 1;
@@ -1319,6 +1344,7 @@ async function send() {
         prompt,
         attachments,
         sessionId: targetSessionId,
+        ...projectRunFields(targetSessionId, targetProjectId),
         provider: state.provider,
         editReplayIndex: replayEditIndex,
         resumeInterrupted,
@@ -1381,8 +1407,12 @@ async function send() {
           // "Novo chat", ela passa a ser esta conversa (senão a resposta ia para
           // outra conversa e a próxima mensagem criava mais uma).
           if (!previousStreamSessionId && !state.current && viewEpoch === sendViewEpoch) {
+            const draftBeforeStart = draftKey;
             state.current = streamSessionId;
+            state.currentProjectId = targetProjectId;
             draftKey = streamSessionId;
+            if (draftBeforeStart && draftBeforeStart !== draftKey) { delete promptDrafts[draftBeforeStart]; attachmentDrafts.delete(draftBeforeStart); }
+            saveDraft();
           }
           if (ownsView()) {
             await refresh();
@@ -1445,6 +1475,7 @@ async function send() {
     if (ownsView()) await refresh();
   } catch (e) {
     if (ctrl.signal.aborted || !ownsView()) return;
+    if (!streamSessionId) { unsavedUserBubble?.remove?.(); $("prompt").value = prompt; state.attachments = attachments; saveDraft(); renderAttachments(); }
     updateProgress("Falha na execução");
     addProgressEvent(e.message);
     message("system", e.message);
@@ -1455,7 +1486,7 @@ async function send() {
     if (ctrl.signal.aborted || !ownsView()) return;
     endProgress();
     setRunning(false);
-    await loadSession(streamSessionId).catch(() => refresh().catch(() => {}));
+    if (streamSessionId) await loadSession(streamSessionId).catch(() => refresh().catch(() => {}));
     show($("pending"), false);
   }
   } finally {
@@ -1654,8 +1685,23 @@ installHorizontalResize($("agentListResize"), (clientX) => {
 }, () => {
   storeWidth("noctanAgentListWidth", Math.round($("agentsList").getBoundingClientRect().width));
 });
+const projectView = createProjectsView({ request,
+  sessions: () => state.sessions,
+  currentSession: () => state.current,
+  currentProjectId: () => state.currentProjectId,
+  globalWorkspace: () => state.config.workspace,
+  openSession: id => loadSession(id),
+  startSession: id => newSession(id),
+  deleteSession,
+  isBusy: id => id === state.current && (state.running || state.remoteRunning || state.loadingSession || sendingViews.has(viewEpoch)),
+  assigned: async (id, projectId) => {
+    state.sessions = state.sessions.map(s => s.id === id ? { ...s, projectId } : s);
+    if (state.current === id) state.currentProjectId = projectId;
+    try { await refresh(); } catch { updateSessions(); }
+  },
+});
 $("sessionSearch").oninput = updateSessions;
-$("projectBtn").onclick = () => $("discoverBtn").click();
+$("projectBtn").onclick = () => projectView.openDirectory();
 $("usageBtn").onclick = (event) => {
   event.stopPropagation();
   togglePopover("usagePopover");
@@ -1882,7 +1928,7 @@ $("saveSettings").onclick = async () => {
     alert(e.message);
   }
 };
-$("new").onclick = newSession;
+$("new").onclick = () => newSession(null);
 $("send").onclick = send;
 $("attachImage").onclick = () => $("imageInput").click();
 $("imageInput").onchange = async (event) => {
@@ -2457,9 +2503,11 @@ const pcHealthTimer = setInterval(() => refreshPcControllerHealth().catch(() => 
 window.noctanDesktop?.onHandoff?.(async ({ sessionId } = {}) => {
   if (!sessionId) return;
   await refresh();
+  projectView.showChat();
   await loadSession(sessionId);
 });
 let summaryPollBusy = false;
+let lastProjectCheck = 0;
 async function refreshSessionSummaries() {
   if (document.hidden || summaryPollBusy) return;
   summaryPollBusy = true;
@@ -2470,8 +2518,13 @@ async function refreshSessionSummaries() {
       const existing = state.sessions.find(session => session.id === summary.id);
       return existing ? { ...existing, ...summary } : summary;
     });
+    const summary = summaries.find(item => item.id === state.current);
+    if (summary && Object.hasOwn(summary,"projectId")) state.currentProjectId = projectIdFromSession(summary);
+    if (Date.now() - lastProjectCheck > 15000 && (projectView.isOpen() || summaries.some(s => s.projectId && !projectView.find(s.projectId)))) {
+      lastProjectCheck = Date.now(); await projectView.refresh();
+    }
     updateSessions();
-    await syncIdleCurrentHistory(summaries.find(summary => summary.id === state.current));
+    await syncIdleCurrentHistory(summary);
   } finally { summaryPollBusy = false; }
 }
 setInterval(() => refreshSessionSummaries().catch(() => {}), 2500);
@@ -2483,7 +2536,7 @@ refresh()
     const selected = requested && state.sessions.some(session => session.id === requested)
       ? requested
       : interrupted?.id || latest?.id;
-    if (selected) await loadSession(selected);
+    if (selected) await loadSession(selected); else newSession(null);
     recoverInterruptedSessionsAtBoot();
   })
   .catch((e) => message("system", e.message));
