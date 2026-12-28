@@ -16,7 +16,7 @@ async function connect(options) {
 test("Noctan MCP keeps status and handoff when the PC Controller is not wired", async () => {
   const { client, close } = await connect({ fetchImpl: async () => new Response("{}") });
   const listed = await client.listTools();
-  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), ["handoff_to_noctan", "noctan_status"]);
+  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), ["handoff_to_noctan", "noctan_projects", "noctan_status"]);
   await close();
 });
 
@@ -49,4 +49,25 @@ test("the /mcp endpoint rejects browser origins and foreign Host headers", () =>
   const server = readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
   assert.match(server, /path === "\/mcp"\) \{\s*\/\/[^\n]*\n\s*if \(req\.headers\.origin \|\|/);
   assert.match(server, /pcController: mcpPcController/);
+});
+
+test("local MCP lists only routing metadata and delegates with an explicit project ID", async () => {
+  const calls=[];
+  const {client,close}=await connect({fetchImpl:async(url,options)=>{
+    if(url.endsWith("/api/projects"))return new Response(JSON.stringify([{id:"A",name:"Primal",repo:"a/b",effectiveWorkspace:"/project",workspaceConnected:true,effectiveWorkspaceConnected:true,archived:false,instructions:"PRIVATE",context:"PRIVATE"}]));
+    if(url.endsWith("/api/handoff")){
+      const body=JSON.parse(options.body);calls.push(body);
+      return new Response(JSON.stringify({sessionId:"S",projectId:body.projectId||null,openedInDesktop:true}));
+    }
+    throw Error("unexpected");
+  }});
+  try {
+    const tools=(await client.listTools()).tools;
+    assert.equal(tools.find(t=>t.name==="handoff_to_noctan").inputSchema.properties.projectId.type,"string");
+    const listing=await client.callTool({name:"noctan_projects",arguments:{}});
+    assert.deepEqual(JSON.parse(listing.content[0].text),[{id:"A",name:"Primal",repo:"a/b",workspace:"/project",workspaceConnected:true,effectiveWorkspaceConnected:true,archived:false}]);
+    await client.callTool({name:"handoff_to_noctan",arguments:{prompt:"task",projectId:"A",requestId:"one"}});
+    await client.callTool({name:"handoff_to_noctan",arguments:{prompt:"task",requestId:"two"}});
+    assert.equal(calls[0].projectId,"A");assert.equal(Object.hasOwn(calls[1],"projectId"),false);
+  } finally { await close(); }
 });
