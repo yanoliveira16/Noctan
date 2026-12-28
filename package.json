@@ -53,6 +53,7 @@
       "noctan-tunnel-profile.mjs",
       "generated-images.mjs",
       "server.mjs",
+      "projects.mjs",
       "public/**/*",
       "data/.gitkeep",
       "package.json",
