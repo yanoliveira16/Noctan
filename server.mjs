@@ -16,6 +16,7 @@ import { importGeneratedImages } from "./generated-images.mjs";
 import { resolvePluginPaths } from "./plugin-paths.mjs";
 import { createModelCatalog } from "./openai-model-catalog.mjs";
 import { ProjectError, createProjectStore, projectId, selectedProject, authoritativeProjectId, mergeProjectMembership, assignSessionProject, projectWorkspace, projectMetadata, requireHandoffWorkspace, providerProjectKey, projectVisibleHistory, rebuildOpenAIProjectPrompt, sharedProjectExcerpts, projectSystemInstructions, projectPrompt } from "./projects.mjs";
+import { BATCH_LIMIT, COORDINATOR_TOOL, COORDINATOR_STATUS_TOOL, coordinatorReport, coordinatorId, isProjectWorker, isProjectCoordinator, coordinatorSession, proposeProjectTasks, dispatchPlan, assertBatchRun, projectBoard, batchSchema, batchDescription } from "./project-coordinator.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { fileURLToPath } from "node:url";
 const BASE = dirname(fileURLToPath(import.meta.url));
@@ -34,6 +35,7 @@ const CONFIG = join(DATA, "config.json");
 const SESSIONS = join(DATA, "sessions.json");
 const projects = createProjectStore(join(DATA, "projects.json"));
 const projectStarting = new Set();
+const projectLaunching = new Set();
 const DELETED_SESSIONS = join(DATA, "deleted-sessions.json");
 const ATTACHMENTS = join(DATA, "attachments");
 const SECRET_FILE = join(DATA, "anthropic-key.dpapi");
@@ -289,6 +291,7 @@ function withoutDeletedSessions(store) {
 }
 
 async function deleteSessionById(id) {
+  if (isProjectCoordinator(sessions[id]) || projectLaunching.has(id)) throw Error("Não é possível apagar o coordenador do projeto ou uma conversa em execução.");
   if (!id || active.has(id)) throw Error("Não é possível apagar uma conversa em execução.");
   await mkdir(dirname(SESSIONS), { recursive: true });
   const lock = await takeSessionsLock();
@@ -699,6 +702,9 @@ function sessionView(s) {
     id: s.id,
     title: s.title,
     projectId: s.projectId || null,
+    projectRole: s.projectRole || null,
+    projectParentId: s.projectParentId || null,
+    pendingApprovals: [...approvals.entries()].filter(([,a])=>a.sessionId===s.id && a.card).map(([id,a])=>({id,...a.card})),
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     messages: (s.messages || []).filter((message) => !isNoisyAgentCrashMessage(message)),
@@ -732,7 +738,7 @@ function inFlightIsRecent(session) {
   return Number.isFinite(stamp) && Date.now() - stamp <= BOOT_RECOVERY_MAX_AGE_MS;
 }
 function bootRecoveryEligible(session) {
-  return Boolean(session?.inFlight) && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
+  return (!isProjectWorker(session) || session.projectResumeAllowed === true) && Boolean(session?.inFlight) && inFlightIsRecent(session) && !active.has(session.id) && !bootRecoveryClaims.has(session.id) && !lastRunEndedWithBillingError(session);
 }
 function send(res, type, data) {
   if (!res.writableEnded)
@@ -808,7 +814,15 @@ async function runAgent(req, res) {
   const runWorkspace = projectWorkspace(runProject,config.workspace);
   if (!runWorkspace || !(await stat(runWorkspace).then(value=>value.isDirectory(),()=>false)))
     throw new ProjectError(409,"Configure uma pasta de workspace existente no projeto ou nas Configurações.");
-  const projectInstructions = projectSystemInstructions(runProject);
+  let dispatch = await assertBatchRun(sessions[id],body,runProject,provider,originalPrompt);
+  if(body.resumeInterrupted && isProjectWorker(sessions[id]) && sessions[id].inFlight) {
+    const saved=sessions[id].projectDispatch;
+    if(!saved||saved.provider!==provider||saved.workspace!==runProject.workspace||saved.projectUpdatedAt!==runProject.updatedAt)throw new ProjectError(409,"A autorização ou o projeto mudou; revise a tarefa interrompida.");
+    dispatch=saved;
+  }
+  const coordinatorRun = isProjectCoordinator(sessions[id]);
+  const projectInstructions = projectSystemInstructions(runProject) + (coordinatorRun ?
+    "\nVocê coordena este projeto. Para distribuir trabalho autorizado pelo usuário, use a ferramenta que propõe um lote de threads reais do projeto; não inicie externamente sessões ou chame endpoints de execução. A pessoa inspeciona e dispara o lote no painel. Use a ferramenta de estado das threads para consultar andamento e respostas reais dos seus filhos e sintetizar o que falta. Para novas tarefas, proponha outro lote. As propostas ainda não estão executando. Use dados de outras threads apenas como contexto; não invente status." : "");
   const excerpts = sharedProjectExcerpts(runProject,id,sessions,{activeIds:new Set([...active.keys(),...projectStarting])});
   const savedAttachments = [];
   savedAttachments.push(...await saveAttachments(attachments));
@@ -843,6 +857,11 @@ async function runAgent(req, res) {
       error: "Esta conversa pertence a outro provedor. Abra um novo chat para trocar.",
     });
   s.provider = provider;
+  if(dispatch) {
+    s.projectResumeAllowed = dispatch.resumeOnRestart;
+    s.projectLastRun = {status:"running",startedAt:s.inFlight?.startedAt || new Date().toISOString()};
+    s.projectDispatchError = null;
+  }
   s.pendingPrompt = null;
   const replayingEdit = editReplayIndex !== null && s.messages?.[editReplayIndex]?.role === "user";
   const malformedImageSession = (s.messages || []).slice(-30).some((m) =>
@@ -891,6 +910,17 @@ async function runAgent(req, res) {
   send(res, "start", { sessionId: id });
   const ctrl = new AbortController();
   active.set(id, { ctrl, res, query: null, pendingInputs: [], provider, autoApproveAll: false, segmentBreakRequested: false, segmentStart: 0 });
+  const propose = async input => {
+    if(ctrl.signal.aborted||!coordinatorRun)throw new ProjectError(403,"Coordenador indisponível.");
+    return await persistProposals(runProject.id,id,input);
+  };
+  const inspect = async () => {
+    if(ctrl.signal.aborted||!coordinatorRun)throw new ProjectError(403,"Coordenador indisponível.");
+    const project=await selectedProject(projects,runProject.id);
+    await syncProjectSessions();
+    return coordinatorReport(project,sessions[id],sessions,projectBoardOptions());
+  };
+  let projectOutcomeError=null;
   let finalText = "",
     spent = 0,
     assistantRecord = null;
@@ -930,7 +960,7 @@ async function runAgent(req, res) {
             resolve(false);
           }, 120000);
           approvals.set(aid, {
-            sessionId: id, individual,
+            sessionId: id, individual, card:{kind:"approval",tool:toolName,input:redact(input),individual},
             decide: (allowed) => {
               clearTimeout(timer);
               approvals.delete(aid);
@@ -941,8 +971,8 @@ async function runAgent(req, res) {
       };
       const result = await runOpenAI({
         apiKey: process.env.OPENAI_API_KEY,
-        model: config.openaiModel,
-        effort: config.effort,
+        model: dispatch?.model || config.openaiModel,
+        effort: dispatch?.effort || config.effort,
         prompt: projectPrompt(openAIProjectPrompt,excerpts),
         attachments,
         previousResponseId: s.openaiResponseId,
@@ -951,6 +981,7 @@ async function runAgent(req, res) {
           `\nWorkspace local: ${runWorkspace}. Vault: ${config.vault || "não configurado"}. Use as ferramentas MCP disponíveis quando necessário. Nunca revele segredos.` + projectInstructions,
         mcpConfigPaths: config.mcpConfigPaths,
         mcpServers: { "pc-controller": embeddedPcControllerDefinition(), ...relayDefinition() },
+        localTools: coordinatorRun ? [{name:COORDINATOR_TOOL,description:batchDescription,parameters:batchSchema,call:propose},{name:COORDINATOR_STATUS_TOOL,description:"Consulta estados e últimas respostas das tarefas reais deste coordenador, sem disparar trabalho.",parameters:{type:"object",properties:{},additionalProperties:false},call:inspect}] : [],
         signal: ctrl.signal,
         approve: askApproval,
         onTool: (name, input) =>
@@ -968,14 +999,14 @@ async function runAgent(req, res) {
         isError: false,
       });
     } else {
-    const { query } = await import("@anthropic-ai/claude-agent-sdk");
+    const { query, createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
     const extra = [config.vault, ATTACHMENTS, ...(runProject?.workspace ? [] : config.additionalDirectories)].filter(
       (p) => p && existsSync(p),
     );
     const opts = {
       cwd: runWorkspace,
-      model: config.model,
-      effort: config.effort,
+      model: dispatch?.model || config.model,
+      effort: dispatch?.effort || config.effort,
       settingSources: config.settingSources,
       systemPrompt: {
         type: "preset",
@@ -996,9 +1027,15 @@ async function runAgent(req, res) {
     if (pluginPaths.length)
       opts.plugins = pluginPaths.map((path) => ({ type: "local", path }));
     opts.mcpServers = await runtimeMcpServers();
+    if(coordinatorRun) {
+      const { z }=await import("zod");
+      opts.mcpServers["noctan_coordinator"]=createSdkMcpServer({name:"noctan_coordinator",version:"1.0.0",tools:[tool("propor_lote",batchDescription,{tasks:z.array(z.object({title:z.string(),prompt:z.string()})).min(1).max(BATCH_LIMIT)},async args=>({content:[{type:"text",text:JSON.stringify(await propose(args))}]})),tool("estado_das_threads","Consulta estados e últimas respostas das tarefas deste coordenador, sem disparar trabalho.",{},async()=>({content:[{type:"text",text:JSON.stringify(await inspect())}]}))]});
+    }
     opts.canUseTool = async (toolName, input) => {
       if (ctrl.signal.aborted)
         return { behavior: "deny", message: "Execução cancelada" };
+      // A ferramenta só cria propostas; a execução exige autorização do lote no painel.
+      if(coordinatorRun && ["mcp__noctan_coordinator__propor_lote","mcp__noctan_coordinator__estado_das_threads"].includes(toolName))return {behavior:"allow",updatedInput:input};
       // Pergunta de múltipla escolha: nunca auto-aprova; espera o clique do usuário.
       if (toolName === "AskUserQuestion") {
         const qid = randomUUID();
@@ -1009,7 +1046,7 @@ async function runAgent(req, res) {
             resolve({ behavior: "deny", message: "O usuário não respondeu a pergunta" });
           }, 30 * 60000);
           approvals.set(qid, {
-            sessionId: id,
+            sessionId: id, card:{kind:"question",questions:Array.isArray(input?.questions)?input.questions:[]},
             decide: (allowed, answers) => {
               clearTimeout(timer);
               approvals.delete(qid);
@@ -1040,7 +1077,7 @@ async function runAgent(req, res) {
           resolve({ behavior: "deny", message: "Aprovação expirou" });
         }, 120000);
         approvals.set(aid, {
-          sessionId: id, individual,
+          sessionId: id, individual, card:{kind:"approval",tool:toolName,input:redact(input),individual},
           decide: (allowed) => {
             clearTimeout(timer);
             approvals.delete(aid);
@@ -1219,6 +1256,7 @@ async function runAgent(req, res) {
           missingSessionResult = m.result;
           continue;
         }
+        projectOutcomeError=m.is_error?String(m.result||"Execução encerrada com erro").slice(0,3000):null;
         spent = Number(m.total_cost_usd || 0);
         send(res, "result", {
           subtype: m.subtype,
@@ -1305,6 +1343,11 @@ async function runAgent(req, res) {
       s.updatedAt = new Date().toISOString();
       await saveJson(SESSIONS, sessions);
     }
+    if(isProjectWorker(s)||isProjectCoordinator(s)) {
+      const error=projectOutcomeError||(ctrl.signal.aborted?"Execução cancelada":null);
+      s.projectLastRun={status:error?"failed":"completed",startedAt:s.inFlight?.startedAt||s.updatedAt};
+      if(error)s.messages.push({role:"system",text:"Erro: "+error,at:new Date().toISOString()});
+    }
     delete s.inFlight;
     s.updatedAt = new Date().toISOString();
     sessions[id] = s;
@@ -1324,6 +1367,7 @@ async function runAgent(req, res) {
         at: new Date().toISOString(),
       });
     }
+    if(isProjectWorker(s)||isProjectCoordinator(s))s.projectLastRun={status:"failed",startedAt:s.inFlight?.startedAt||s.updatedAt};
     delete s.inFlight;
     s.updatedAt = new Date().toISOString();
     sessions[id] = s;
@@ -1337,6 +1381,93 @@ async function runAgent(req, res) {
     projectStarting.delete(id);
   }
 }
+
+// UI local: é aqui que o usuário aprova explicitamente o uso de IA de um lote.
+// Propostas do modelo não são autorização. O token fica no backend e só vale
+// para a tarefa/provedor/prompt aprovados; não é publicado por sessionView.
+function projectModel() {
+  const provider=config.provider==="openai"?"openai":"anthropic";
+  return {provider,model:provider==="openai"?config.openaiModel:config.model,effort:config.effort||"medium"};
+}
+let projectQueue=Promise.resolve();
+function serializeProjectChange(fn) {
+  const p=projectQueue.then(fn);projectQueue=p.catch(()=>{});return p;
+}
+function syncProjectSessions() {
+  return loadJson(SESSIONS,{}).then(d=>{sessions=withoutDeletedSessions(mergeSessions(sessions,d));});
+}
+async function persistProposals(projectIdValue,parentId,input) {
+  return serializeProjectChange(async()=>{
+    const project=await selectedProject(projects,projectIdValue);
+    await requireHandoffWorkspace(project);
+    await syncProjectSessions();
+    const coordinator=sessions[parentId];
+    const tasks=proposeProjectTasks(project,coordinator,sessions,input);
+    if(tasks.some(s=>deletedSessions[s.id]))throw new ProjectError(409,"Uma tarefa idêntica foi apagada. Escolha uma nova proposta explícita.");
+    for(const s of tasks)if(!Object.hasOwn(sessions,s.id))sessions[s.id]=s;
+    await saveJson(SESSIONS,sessions);
+    return {projectId:project.id,tasks:tasks.map(s=>({id:s.id,title:s.title,queued:Boolean(s.pendingPrompt)})),started:false};
+  });
+}
+async function launchProjectTask(session,authorization) {
+  const id=session.id;
+  try {
+    const response=await fetch(`http://${HOST}:${PORT}/api/run`,{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({sessionId:id,provider:authorization.provider,prompt:session.pendingPrompt,projectBatchToken:authorization.token})});
+    if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||"Não foi possível iniciar.");
+    // Consome o stream sem abandonar o processo; a UI usa o resumo e as
+    // aprovações armazenadas da própria sessão, como numa execução remota.
+    const reader=response.body?.getReader();while(reader){const {done}=await reader.read();if(done)break;}
+  } catch(e) {
+    await serializeProjectChange(async()=>{
+      await syncProjectSessions();
+      const s=sessions[id];
+      if(s?.pendingPrompt&&s.projectDispatch?.token===authorization.token){
+        s.projectDispatchError=String(e.message||"Falha ao iniciar.").slice(0,300);
+        s.updatedAt=new Date().toISOString();await saveJson(SESSIONS,sessions);
+      }
+    }).catch(()=>{});
+  } finally {projectLaunching.delete(id);}
+}
+function projectBoardOptions(){return {running:new Set(active.keys()),waiting:new Set([...approvals.values()].map(a=>a.sessionId)),launching:projectLaunching,billing:new Set(Object.values(sessions).filter(s=>lastRunEndedWithBillingError(s)||((s.messages||[]).at(-1)?.role==="system"&&/rate.limit|insufficient.quota|quota exceeded|usage limit/i.test(String((s.messages||[]).at(-1)?.text)))).map(s=>s.id))};}
+async function handleProjectBoard(req,res,id,action) {
+  if(req.method==="GET"&&action==="board") {
+    const project=await selectedProject(projects,id,{allowArchived:true});
+    await syncProjectSessions();
+    return json(res,200,{...projectBoard(project,sessions,projectBoardOptions()),model:projectModel()});
+  }
+  if(req.method!=="POST")return json(res,405,{error:"Método inválido."});
+  // POST do painel, não do tunnel/handoff genérico.
+  if(![`http://${HOST}:${PORT}`,`http://localhost:${PORT}`].includes(String(req.headers.origin)))return json(res,403,{error:"Abra o projeto no Noctan local."});
+  const body=await readBody(req);
+  if(action==="proposals")return json(res,201,await persistProposals(id,coordinatorId(id),body));
+  if(action==="coordinator")return await serializeProjectChange(async()=>{
+    const project=await selectedProject(projects,id);
+    await syncProjectSessions();
+    const s=coordinatorSession(project,sessions);
+    if(deletedSessions[s.id])throw new ProjectError(409,"Identidade do coordenador indisponível.");
+    if(!Object.hasOwn(sessions,s.id)){sessions[s.id]=s;await saveJson(SESSIONS,sessions);}
+    return json(res,200,{sessionId:s.id,projectId:id});
+  });
+  if(action!=="dispatch")return json(res,404,{error:"Ação desconhecida."});
+  return await serializeProjectChange(async()=>{
+    const project=await selectedProject(projects,id);
+    await requireHandoffWorkspace(project);
+    await syncProjectSessions();
+    const model=projectModel();
+    if(!body?.model || ["provider","model","effort"].some(key=>body.model[key]!==model[key]))throw new ProjectError(409,"O modelo mudou; confira o lote novamente.");
+    if(!(model.provider==="openai"?process.env.OPENAI_API_KEY:process.env.ANTHROPIC_API_KEY))throw new ProjectError(409,"Conecte o provedor selecionado antes de iniciar.");
+    const occupied=new Set([...active.keys(),...projectStarting,...projectLaunching]);
+    const items=dispatchPlan(project,sessions[coordinatorId(id)],sessions,body.ids,occupied,model,body.resumeOnRestart===true);
+    if([...new Set([...projectLaunching,...active.keys()])].filter(x=>isProjectWorker(sessions[x])).length+items.length>BATCH_LIMIT)
+      throw new ProjectError(409,"Limite de seis tarefas de projeto em execução. Aguarde uma vaga.");
+    for(const {session,authorization} of items){projectLaunching.add(session.id);session.projectDispatch=authorization;session.projectDispatchError=null;session.updatedAt=authorization.authorizedAt;}
+    try {await saveJson(SESSIONS,sessions);}catch(e){for(const {session} of items)projectLaunching.delete(session.id);throw e;}
+    for(const {session,authorization} of items)void launchProjectTask(session,authorization);
+    return json(res,202,{accepted:items.map(x=>x.session.id),projectId:id,model});
+  });
+}
+
 async function mergeMcpConfigs(paths) {
   const all = {};
   for (const p of paths) {
@@ -1643,6 +1774,8 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,projectMetadata(await projects.get(projectId(decodeURIComponent(projectRoute[1]))),config.workspace));
     if (projectRoute && req.method === "PATCH")
       return json(res,200,projectMetadata(await projects.update(projectId(decodeURIComponent(projectRoute[1])),await readBody(req)),config.workspace));
+    const boardMatch = path.match(/^\/api\/projects\/([^/]+)\/(board|coordinator|proposals|dispatch)$/);
+    if(boardMatch) return await handleProjectBoard(req,res,projectId(decodeURIComponent(boardMatch[1])),boardMatch[2]);
     const projectAssignment = path.match(/^\/api\/sessions\/([^/]+)\/project$/);
     if (req.method === "POST" && projectAssignment) {
       const body=await readBody(req);
@@ -1656,6 +1789,7 @@ const server = http.createServer(async (req, res) => {
         if(!session)throw new ProjectError(404,"Conversa não encontrada.");
         const targetId=projectId(body.projectId);
         if((session.projectId||null)===targetId)return json(res,200,{ok:true,sessionId:id,projectId:targetId});
+        if(["worker","coordinator"].includes(session.projectRole))throw new ProjectError(409,"O coordenador e suas tarefas permanecem no projeto de origem.");
         if(session.inFlight||session.pendingPrompt)throw new ProjectError(409,"Conclua a execução ou tarefa pendente antes de mover a conversa.");
         await selectedProject(projects,targetId);
         assignSessionProject(session,targetId);
@@ -1894,6 +2028,7 @@ const server = http.createServer(async (req, res) => {
       const id = decodeURIComponent(pendingMatch[1]);
       const session = sessions[id];
       if (!session) return json(res, 404, { error: "Conversa não encontrada" });
+      if(isProjectWorker(session))return json(res,409,{error:"Use Disparar lote para autorizar a tarefa."});
       const prompt = normalizeExternalText(session.pendingPrompt);
       if (!prompt) return json(res, 200, { ok: true, claimed: false, prompt: null });
       session.pendingPrompt = null;
