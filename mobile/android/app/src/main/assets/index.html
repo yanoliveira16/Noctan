@@ -90,7 +90,7 @@ function clearReply(){state.reply=null;paintReply();}
 function chooseReply(ref,text){if(state.current!==ref.sessionId||!replyTools.replyMatchesSession(ref,state.session))return;state.reply={ref,text:String(text||"").slice(0,700)};paintReply();$("prompt").focus();}
 function contextLabel(){const move=$("mobileMoveBtn");move.hidden=!state.current||!state.session||state.session.liveActive||state.session.inFlight||state.session.pendingPrompt||["worker","coordinator"].includes(state.session.projectRole);const projectId=state.current?(state.session?.projectId||null):state.newProjectId;const p=projects.find(projectId);const b=$("mobileContextBtn");b.hidden=!projectId;b.textContent=p?.name||"Projeto vinculado";$("workspaceLabel").textContent=p?.effectiveWorkspace||p?.workspace||"Noctan remoto";b.onclick=()=>projects.showProject(projectId).catch(e=>addMsg("system",e.message));}
 function beginNewProject(id=null){if(state.streaming||state.sending||state.loading)throw Error("Aguarde o envio em andamento.");saveCurrentDraft();state.sessionSequence++;state.current=null;state.newProjectId=id;state.explicitNew=true;state.renderSig=null;renderSession({id:null,messages:[],projectId:id});restoreCurrentDraft();renderSessions();closeSidebar();}
-function resetConnection(base,token){if(base===state.base&&token===state.token)return;state.connectionEpoch++;state.sessionSequence++;state.current=null;state.newProjectId=null;state.explicitNew=false;state.session=null;state.sessions=[];state.drafts.clear();state.pending=[];state.reply=null;state.renderSig=null;state.config=null;state.loading=false;state.assistant=null;projects.reset();$("prompt").value="";$("chat").replaceChildren();renderPending();paintReply();for(const promise of imageCache.values())promise.then(u=>URL.revokeObjectURL(u)).catch(()=>{});imageCache.clear();state.base=base;state.token=token;renderSessions();contextLabel();}
+function resetConnection(base,token){if(base===state.base&&token===state.token)return;state.connectionEpoch++;state.sessionSequence++;if($("previewDialog").open)$("previewDialog").close();$("previewImage").removeAttribute("src");state.current=null;state.newProjectId=null;state.explicitNew=false;state.session=null;state.sessions=[];state.drafts.clear();state.pending=[];state.reply=null;state.renderSig=null;state.config=null;state.loading=false;state.assistant=null;projects.reset();$("prompt").value="";$("chat").replaceChildren();renderPending();paintReply();for(const promise of imageCache.values())promise.then(u=>URL.revokeObjectURL(u)).catch(()=>{});imageCache.clear();state.base=base;state.token=token;renderSessions();contextLabel();}
 async function showMove(){
   if(!state.current||state.streaming||state.sending||state.session?.liveActive||state.session?.inFlight)throw Error("Conclua a execução antes de mover a conversa.");
   await projects.refreshList();if(!projects.available())throw Error("Projetos indisponíveis.");
@@ -111,15 +111,17 @@ async function showMove(){
 
 function projectError(e){addMsg("system",e?.message||"Não foi possível abrir o projeto.");}
 async function fetchArtifact(name,url){
+  const epoch=state.connectionEpoch;
+  const assertCurrent=()=>{if(epoch!==state.connectionEpoch)throw Error("Conexão mudou; artefato anterior descartado.");};
   if(!/^[A-Za-z0-9._-]{1,250}$/.test(name)||name==="."||name===".."||url!=="/api/attachments/"+encodeURIComponent(name))throw Error("Artefato inválido.");
   const r=await api(url),limit=20*1024*1024;let size=0;const chunks=[];
   if(Number(r.headers.get("content-length")||0)>limit)throw Error("Artefato acima de 20 MiB. Abra no computador.");
   if(!r.body?.getReader)throw Error("Use o computador para este artefato.");const reader=r.body.getReader();
-  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error("Artefato acima de 20 MiB. Abra no computador.");}chunks.push(value);}}
-  finally{reader.releaseLock();}const blob=new Blob(chunks,{type:r.headers.get("content-type")||"application/octet-stream"});
+  try{while(true){const {done,value}=await reader.read();if(epoch!==state.connectionEpoch){await reader.cancel().catch(()=>{});assertCurrent();}if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error("Artefato acima de 20 MiB. Abra no computador.");}chunks.push(value);}}
+  finally{reader.releaseLock();}assertCurrent();const blob=new Blob(chunks,{type:r.headers.get("content-type")||"application/octet-stream"});
   if(/\.(png|jpe?g|gif|webp)$/i.test(name)){const u=URL.createObjectURL(blob);const preview=$("previewDialog");preview.addEventListener("close",()=>URL.revokeObjectURL(u),{once:true});$("previewImage").src=u;preview.showModal();return;}
   if(!window.NoctanNative?.saveArtifact)throw Error("Atualize o aplicativo Android para baixar artefatos.");
-  const data=await fileToDataUrl(blob);window.NoctanNative.saveArtifact(name,String(data.dataUrl).split(",")[1]||"");
+  const data=await fileToDataUrl(blob);assertCurrent();window.NoctanNative.saveArtifact(name,String(data.dataUrl).split(",")[1]||"");
 }
 function openGitHubPr(url){if(!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]{0,9}$/.test(url))return;
   if(window.NoctanNative?.openGitHubPr)window.NoctanNative.openGitHubPr(url);else window.open(url,"_blank","noopener,noreferrer");}
@@ -248,10 +250,10 @@ async function streamRun(body){
     if(state.current)loadSessions(true).catch(()=>{});
   }
 }
-async function sendFollowUp(prompt,attachments,replyTo){
+async function sendFollowUp(prompt,attachments,replyTo,id,scope){
   await api("/api/follow-up",{
     method:"POST",
-    body:JSON.stringify({sessionId:state.current,prompt,attachments,...(replyTo?{replyTo}:{})})
+    body:JSON.stringify({sessionId:id,prompt,attachments,...scope,...(replyTo?{replyTo}:{})})
   });
   progress("Pensando...");
 }
@@ -259,7 +261,8 @@ async function send(){
   if(state.loading||state.sending||state.streaming&&!state.current)return;
   const prompt=$("prompt").value.trim(),attachments=[...state.pending],reply=state.reply;
   if(!prompt&&!attachments.length)return;
-  const id=state.current,project=state.newProjectId,key=draftKey();
+  const id=state.current,key=draftKey();
+  const scope=id?{projectId:state.session?.projectId||null,expectedProjectAssignedAt:state.session?.projectAssignedAt||null}:{projectId:state.newProjectId||null};
   const replyTo=reply?.ref;
   if(replyTo&&(replyTo.sessionId!==id||!replyTools.replyMatchesSession(replyTo,state.session))){clearReply();throw Error("A mensagem selecionada não pertence a esta conversa.");}
   state.sending=true;
@@ -268,12 +271,12 @@ async function send(){
   if(reply){const q=document.createElement("div");q.className="mobileReplyQuote";q.textContent=reply.text;optimistic.prepend(q);}
   const summary=state.sessions.find(x=>x.id===id),active=state.streaming||!!summary?.liveActive||!!state.session?.liveActive;
   try{
-    if(active&&id){await sendFollowUp(prompt,attachments,replyTo);return;}
+    if(active&&id){await sendFollowUp(prompt,attachments,replyTo,id,scope);return;}
     try{
-      const payload={prompt,sessionId:id||null,provider:state.config?.provider==="openai"?"openai":"anthropic",attachments,...(!id&&project?{projectId:project}:{}),...(replyTo?{replyTo}:{})};
+      const payload={prompt,sessionId:id||null,provider:state.config?.provider==="openai"?"openai":"anthropic",attachments,...scope,...(replyTo?{replyTo}:{})};
       await streamRun(payload);
     }catch(error){
-      if(error?.status===409&&id&&state.current===id&&/existe execu/i.test(String(error.message||""))){await sendFollowUp(prompt,attachments,replyTo);return;}
+      if(error?.status===409&&id&&state.current===id&&/existe execu/i.test(String(error.message||""))){await sendFollowUp(prompt,attachments,replyTo,id,scope);return;}
       throw error;
     }
   }catch(error){

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import {Readable} from "node:stream";
-import {mobileProjectRoute,authenticateMobileBearer,projectProxyHeaders,isAuthorizedMobileProjectRequest,validateMobileProjectBody,readMobileProjectBody} from "../mobile-project-access.mjs";
+import {mobileProjectRoute,authenticateMobileBearer,projectProxyHeaders,isAuthorizedMobileProjectRequest,validateMobileProjectBody,readMobileProjectBody,matchesExpectedProjectMembership} from "../mobile-project-access.mjs";
 const token="fixture-token-not-real-0123456789ABCDEFG";
 test("explicit project route whitelist, no import, plugin, traversal or alternate verbs",()=>{
   for(const [method,url] of [["GET","/api/projects"],["POST","/api/projects"],["GET","/api/projects/p"],["PATCH","/api/projects/p"],["GET","/api/projects/p/board"],["POST","/api/projects/p/coordinator"],["POST","/api/projects/p/proposals"],["POST","/api/projects/p/dispatch"],["POST","/api/sessions/s/project"]])assert.ok(mobileProjectRoute(method,url));
@@ -105,7 +105,7 @@ test("actual Android HTML inline JS parses; safe project and quote integration, 
  const base=new URL("../mobile/android/app/src/main/",import.meta.url);
  const html=readFileSync(new URL("assets/index.html",base),"utf8");
  for(const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(m[1]);
- assert.match(html,/\.\.\.\(!id&&project\?\{projectId:project\}:\{\}\)/);
+ assert.match(html,/expectedProjectAssignedAt:state\.session\?\.projectAssignedAt\|\|null/);assert.match(html,/\.\.\.scope/);assert.match(html,/sendFollowUp\(prompt,attachments,replyTo,id,scope\)/);
  assert.match(html,/replyTo\.sessionId!==id\|\|!replyTools\.replyMatchesSession/);
  assert.match(html,/state\.drafts\.clear\(\)/);
  assert.match(html,/const changed=oldId!==id\|\|state\.explicitNew/);
@@ -119,4 +119,49 @@ test("actual Android HTML inline JS parses; safe project and quote integration, 
  const srv=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
  assert.match(srv,/!isAuthorizedMobileProjectRequest\(req,PORT\)/);
  assert.match(srv,/canImportFrom\(/);
+});
+
+test("expected project membership: same id moved away/back, detached + legacy, stale follow-up rejects",()=>{
+ const a={id:"s",projectId:"p",projectAssignedAt:"2026-12-27T00:00:00.000Z"};
+ const b={sessionId:"s",projectId:"p",expectedProjectAssignedAt:a.projectAssignedAt};
+ assert(matchesExpectedProjectMembership(a,b));
+ assert(!matchesExpectedProjectMembership({...a,projectId:"q"},b));
+ assert(!matchesExpectedProjectMembership({...a,projectAssignedAt:"2026-12-27T01:00:00.000Z"},b));
+ assert(!matchesExpectedProjectMembership(null,b));
+ assert(!matchesExpectedProjectMembership(a,{sessionId:"s",expectedProjectAssignedAt:a.projectAssignedAt}));
+ assert(!matchesExpectedProjectMembership(a,{...b,expectedProjectAssignedAt:null}));
+ const d={id:"s",projectId:null,projectAssignedAt:null};
+ assert(matchesExpectedProjectMembership(d,{sessionId:"s",projectId:null,expectedProjectAssignedAt:null}));
+ assert(!matchesExpectedProjectMembership({...d,projectAssignedAt:a.projectAssignedAt},{sessionId:"s",projectId:null,expectedProjectAssignedAt:null}));
+ assert(matchesExpectedProjectMembership(a,{sessionId:"s"})); // legacy unchanged
+ const src=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
+ const view=src.slice(src.indexOf("function sessionView(s)"),src.indexOf("// A run that died"));
+ const ctx=vm.createContext({approvals:new Map(),active:new Map(),isNoisyAgentCrashMessage:()=>false,sessionAgentsView:()=>[],BOOT_ID:"fixture"});
+ vm.runInContext(view,ctx);ctx.session=a;assert.equal(vm.runInContext("sessionView(session).projectAssignedAt",ctx),a.projectAssignedAt);
+ const run=src.slice(src.indexOf("async function runAgent"),src.indexOf("  const requestedProjectId =",src.indexOf("async function runAgent")));
+ assert(run.indexOf("matchesExpectedProjectMembership")<run.indexOf("projectStarting.add(id)"));
+ const follow=src.slice(src.indexOf("async function pushLiveFollowUp"),src.indexOf("  running.segmentBreakRequested = true;",src.indexOf("async function pushLiveFollowUp")));
+ assert(follow.indexOf("matchesExpectedProjectMembership")<follow.indexOf("await saveAttachments"));
+ assert.match(follow,/active\.get\(id\)!==running\|\|!matchesExpectedProjectMembership/);
+});
+test("artifact stream or conversion after connection switch never previews or invokes native save",async()=>{
+ const html=readFileSync(new URL("../mobile/android/app/src/main/assets/index.html",import.meta.url),"utf8");
+ const fn=html.slice(html.indexOf("async function fetchArtifact("),html.indexOf("function openGitHubPr("));
+ let previews=0,saves=0,cancels=0,phase="normal",streamed=false;
+ const state={connectionEpoch:2};
+ const ctx=vm.createContext({state,Blob,URL:{createObjectURL:()=>"blob:fixture",revokeObjectURL:()=>{}},
+  window:{NoctanNative:{saveArtifact:()=>saves++}},
+  $:()=>({addEventListener:()=>{},showModal:()=>previews++}),
+  fileToDataUrl:async()=>{if(phase==="conversion")state.connectionEpoch++;return {dataUrl:"data:,fixture"};},
+  api:async()=>({headers:new Map(),body:{getReader:()=>({read:async()=>{
+   if(!streamed){streamed=true;if(phase==="stream")state.connectionEpoch++;return {done:false,value:new Uint8Array([1,2])};}
+   return {done:true};
+  },cancel:async()=>{cancels++},releaseLock:()=>{}})}})});
+ vm.runInContext(fn,ctx);
+ phase="stream";await assert.rejects(vm.runInContext('fetchArtifact("fixture.png","/api/attachments/fixture.png")',ctx),/Conexão mudou/);
+ assert.equal(previews,0);assert.equal(saves,0);assert.equal(cancels,1);
+ phase="conversion";streamed=false;await assert.rejects(vm.runInContext('fetchArtifact("fixture.txt","/api/attachments/fixture.txt")',ctx),/Conexão mudou/);
+ assert.equal(saves,0);
+ phase="normal";streamed=false;await vm.runInContext('fetchArtifact("fixture.txt","/api/attachments/fixture.txt")',ctx);assert.equal(saves,1);
+ streamed=false;await vm.runInContext('fetchArtifact("fixture.png","/api/attachments/fixture.png")',ctx);assert.equal(previews,1);
 });

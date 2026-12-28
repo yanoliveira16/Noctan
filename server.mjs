@@ -9,7 +9,7 @@ import { saveApiKey, loadApiKey, removeApiKey, saveSecret, loadSecret } from "./
 import { createAgentRelay, RELAY_PROXY_PATH, RELAY_SERVER_NAME, relayRequestAllowed, decideApproval } from "./agent-relay-connector.mjs";
 import { isRelayNotice, stageCoordinatorRelayNotice } from "./relay-coordinator-notice.mjs";
 import { createGithubPrStatus } from "./github-pr-status.mjs";
-import {isAuthorizedMobileProjectRequest} from "./mobile-project-access.mjs";
+import {isAuthorizedMobileProjectRequest,matchesExpectedProjectMembership} from "./mobile-project-access.mjs";
 import { createHostedInboxManager, createLocalRelayLedger } from "./agent-relay-wire.mjs";
 import { defaultControllerPath, startTunnel, stopTunnel, tunnelStatus, tunnelStatusLive } from "./tunnel-manager.mjs";
 import { connectLocalPcController, disconnectLocalPcController, localPcControllerProxy, localPcControllerStatus } from "./pc-controller-manager.mjs";
@@ -438,14 +438,20 @@ async function pushLiveFollowUp(body) {
   if (running.provider !== "anthropic") throw Error("Follow-up ao vivo está disponível para o Claude.");
 
   const text = String(body.prompt || "").trim();
+  sessions = mergeSessions(sessions, await loadJson(SESSIONS, {}));
+  let session = sessions[id];
+  if (!session) throw Error("Conversa não encontrada");
+  if(!matchesExpectedProjectMembership(session,body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
   const savedAttachments = await saveAttachments(body.attachments);
   if ((!text && !savedAttachments.length) || text.length > 40000)
     throw Error("Mensagem vazia ou muito longa.");
 
-  sessions = mergeSessions(sessions, await loadJson(SESSIONS, {}));
-  const session = sessions[id];
-  if (!session) throw Error("Conversa não encontrada");
-
+  // A run may have ended while attachments were written. Recheck the same
+  // running record and current membership before mutating the conversation.
+  if(active.get(id)!==running||!matchesExpectedProjectMembership(sessions[id],body))
+    throw new ProjectError(409,"A conversa ou execução mudou. Atualize antes de enviar.");
+  session=sessions[id];
+  if(!session)throw new ProjectError(409,"A conversa mudou. Atualize antes de enviar.");
   running.segmentBreakRequested = true;
   const item = {
     role: "user",
@@ -739,6 +745,7 @@ function sessionView(s) {
     id: s.id,
     title: s.title,
     projectId: s.projectId || null,
+    projectAssignedAt: s.projectAssignedAt || null,
     projectRole: s.projectRole || null,
     projectParentId: s.projectParentId || null,
     pendingApprovals: [...approvals.entries()].filter(([,a])=>a.sessionId===s.id && a.card).map(([id,a])=>({id,...a.card})),
@@ -861,6 +868,7 @@ async function runAgent(req, res) {
   if ((!originalPrompt && !attachments.length) || originalPrompt.length > 40000)
     return json(res, 400, { error: "Mensagem vazia ou muito longa." });
   sessions = mergeSessions(sessions,await loadJson(SESSIONS,{}));
+  if(!matchesExpectedProjectMembership(sessions[body.sessionId],body))throw new ProjectError(409,"A conversa mudou de projeto. Atualize antes de enviar.");
   const resumeInterrupted = Boolean(body.resumeInterrupted);
   if(resumeInterrupted) {
     if(body.resumeInterrupted!==true||body.provider!==provider||typeof body.sessionId!=="string"||

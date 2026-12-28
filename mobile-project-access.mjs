@@ -35,6 +35,13 @@ export function isAuthorizedMobileProjectRequest(req,port=4177) {
   return isLoopback(req.socket?.remoteAddress)&&req.headers?.host==="127.0.0.1:"+port&&
     !req.headers?.origin&&Boolean(mobileProjectRoute(req.method,req.url))&&same(req.headers?.[HEADER],secret);
 }
+// Existing verified desktop clients may omit this expectation. Mobile sends
+// both fields on every existing thread request, also when not in a project.
+export function matchesExpectedProjectMembership(session,body) {
+  if(!Object.hasOwn(body,"expectedProjectAssignedAt"))return true;
+  return Boolean(session&&typeof body.sessionId==="string"&&Object.hasOwn(body,"projectId")&&
+    body.projectId===(session.projectId||null)&&body.expectedProjectAssignedAt===(session.projectAssignedAt||null));
+}
 const own=(o,k)=>Object.hasOwn(o,k);
 const fields=(o,keys,required=[])=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k))&&required.every(k=>own(o,k));
 export function validateMobileProjectBody(action,body) {
