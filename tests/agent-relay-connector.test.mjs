@@ -17,7 +17,16 @@ const METADATA={
 const resource={resource:RELAY_RESOURCE,authorization_servers:[ISSUER],scopes_supported:["relay:mcp","relay:agents"]};
 const challenge='Bearer realm="Relay", resource_metadata="'+PRM+'", scope="relay:mcp"';
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json",...headers}});
-function fixture({badIssuer=false,failRevoke=false,failDelete=false,clock=()=>Date.now()}={}) {
+function fixture({badIssuer=false,failRevoke=false,failDelete=false,clock=()=>Date.now(),hosted=false}={}) {
+ const str={type:"string"}, schema=(name,properties={},required=[])=>({name,inputSchema:{type:"object",properties,required}});
+ const hostedTools=[schema("describe_capabilities"),schema("join_relay",{name:str,description:str},["name"]),schema("relay_status"),
+  schema("list_relay_agents",{exact_agent:str,status:{...str,enum:["all","live","offline"]}}),schema("check_relay_inbox",{acknowledge:{type:"array",items:str}})];
+ const hostedName="mock-noctan", hostedAddress="mock-noctan@cloud-1";
+ const hostedResponses={describe_capabilities:{endpoint:{url:RELAY_RESOURCE},connection:{auth_mode:"oauth",scopes:["relay:mcp"],agent_name:hostedName},
+  workspace:{workspace_id:"workspace-1"},groups:[{id:"relay_messaging",status:"available",tools:hostedTools.map(t=>t.name)}]},
+  join_relay:{linked:"hosted"},relay_status:{agent:hostedName,address:hostedAddress},
+  list_relay_agents:{workspace_id:"workspace-1",truncated:false,agents:[{name:hostedName,address:hostedAddress,agent_id:"mock-id",is_mine:true}]},
+  check_relay_inbox:{deliveries:[]}};
  let storage=null, authUrl, token="fake-access", calls=[];
  const fetchImpl=async(input,init={})=>{
    const url=new URL(input instanceof Request? input.url:input);
@@ -52,8 +61,8 @@ function fixture({badIssuer=false,failRevoke=false,failDelete=false,clock=()=>Da
    const msg=JSON.parse(init.body);
    if(msg.method==="notifications/initialized") return new Response(null,{status:202});
    const result=msg.method==="initialize"?{protocolVersion:msg.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"MockRelay",version:"1.0"}}:
-     msg.method==="tools/list"?{tools:[{name:"list_agents",description:"List agents",inputSchema:{type:"object",properties:{}}}]}:
-     msg.method==="tools/call"?{content:[{type:"text",text:"mock result"}]}:null;
+     msg.method==="tools/list"?{tools:hosted?hostedTools:[{name:"list_agents",description:"List agents",inputSchema:{type:"object",properties:{}}}]}:
+     msg.method==="tools/call"?hosted?{content:[{type:"text",text:JSON.stringify(hostedResponses[msg.params.name])}],structuredContent:hostedResponses[msg.params.name]}:{content:[{type:"text",text:"mock result"}]}:null;
    assert.ok(result,"unexpected "+msg.method);
    return json({jsonrpc:"2.0",id:msg.id,result});
  };
@@ -182,6 +191,7 @@ test("Noctan serves the UI and both providers use only scoped relay proxy; packa
  const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
  const pkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8"));
  assert.ok(pkg.build.files.includes("agent-relay-connector.mjs"));
+ assert.ok(pkg.build.files.includes("agent-relay-hosted.mjs"));
  assert.ok(server.includes('"/connectors.js": "connectors.js"'));
  assert.ok(server.includes('...relayDefinition()'));
  assert.equal(server.split("!relayTool(toolName)").length-1,2);
@@ -191,4 +201,18 @@ test("Noctan serves the UI and both providers use only scoped relay proxy; packa
  assert.equal(server.split("sessionId: id, individual,").length-1,2);
  assert.ok(server.includes("saveSecret(value, relaySecretFile)"));
  assert.ok(server.includes('agentRelay.callback(url.searchParams)'));
+});
+
+test("actual SDK hosted identity uses approved OAuth name and verifies offline roster; no inbox or second grant on connect",async()=>{
+ const f=fixture({hosted:true});assert.equal(await f.relay.callback(await f.begin()),true);
+ const status=f.relay.status();assert.equal(status.identityState,"verified");assert.equal(status.agentName,"mock-noctan");
+ assert.equal(status.agentAddress,"mock-noctan@cloud-1");assert.equal(status.workspaceId,"workspace-1");assert.equal(status.agentId,"mock-id");
+ assert.equal(status.delivery,"polling-only");assert.equal(status.inboxAvailable,true);
+ const calls=f.calls.filter(c=>c.url===RELAY_RESOURCE&&c.method==="POST").map(c=>JSON.parse(c.body)).filter(m=>m.method==="tools/call");
+ assert.deepEqual(calls.map(c=>c.params.name),["describe_capabilities","join_relay","relay_status","list_relay_agents"]);
+ assert.deepEqual(calls[1].params.arguments,{name:"mock-noctan",description:"Noctan hosted connector"});
+ const transport=f.relay.hostedInboxTransport((raw,binding)=>({binding,deliveries:raw.deliveries}));
+ assert.deepEqual((await transport.read(transport.identity())).deliveries,[]);
+ await f.relay.disconnect();assert.equal(transport.identity(),null);
+ await assert.rejects(()=>transport.read({workspaceId:"workspace-1",agentName:"mock-noctan",agentId:"mock-id"}),/relay-identity-changed/);
 });
