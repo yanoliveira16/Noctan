@@ -196,3 +196,38 @@ test('disconnect warns when local reception settings could not be cleared',async
  f.view.show();await flushed();await f.view.update('disconnect');
  assert.match(f.$('relayDetails').textContent,/não foi possível salvar a desativação/);
 });
+
+test('saved routes after restart are suggestions only; reconfirm one with explicit consent, no new nonce',async()=>{
+ const identity={status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',
+  agentId:'own',workspaceId:'workspace',inboxAvailable:true,pollingActive:false};
+ const projects=[{id:'p',name:'Primal'},{id:'q',name:'Other'}], a={senderId:'peer-a',senderName:'peer-a',projectId:'p'},b={senderId:'peer-b',senderName:'peer-b',projectId:'q'};
+ const f=fixture([identity,{state:'awaiting-reconfirm',proofReady:true,projects,routes:[a,b]},
+   {state:'configured',proofReady:true,projects,routes:[a]}]);
+ f.view.show();await flushed();
+ assert.match(f.$('relayInboxState').textContent,/Confirme novamente cada rota/);
+ assert.match(f.$('relayInboxState').textContent,/não é preciso repetir o nonce/);
+ assert.equal(f.$('relayInboxCalibration').hidden,true);
+ assert.equal(f.calls.length,2);
+ const suggestions=f.$('relayInboxRoutes').options;assert.equal(suggestions.length,2);
+ assert.match(suggestions[0].textContent,/Reconfirmar: peer-a/);
+ suggestions[0].onclick();assert.equal(f.calls.length,2);
+ assert.equal(f.$('relayInboxSenderId').value,'peer-a');assert.equal(f.$('relayInboxConsent').checked,false);
+ await f.$('relayInboxConfigure').onclick();assert.equal(f.calls.length,2);
+ f.$('relayInboxConsent').checked=true;await f.$('relayInboxConfigure').onclick();
+ assert.deepEqual(f.payloads[0],{projectId:'p',senderName:'peer-a',senderId:'peer-a',userOptIn:true});
+ assert.equal(f.$('relayInboxConsent').checked,false);
+ const remaining=f.$('relayInboxRoutes').options;assert.equal(remaining.length,2);
+ assert.match(remaining[0].textContent,/Rotas autorizadas nesta execução: peer-a/);
+ assert.match(remaining[1].textContent,/Reconfirmar: peer-b/);
+});
+test('revocation persistence error is explicit, neutral and does not expose raw response',async()=>{
+ const identity={status:'connected',identityState:'verified',agentName:'noctan-demo',agentAddress:'noctan-demo@cloud-1',inboxAvailable:true,pollingActive:true};
+ const projects=[{id:'p',name:'Primal'}],routes=[{senderId:'peer-a',senderName:'peer-a',projectId:'p'}];
+ const f=fixture([identity,{state:'polling',proofReady:true,projects,routes},
+   {ok:false,json:async()=>({code:'relay-revocation-save-failed',error:'raw-secret'})}]);
+ f.view.show();await flushed();await f.$('relayInboxDisable').onclick();
+ assert.match(f.$('relayInboxState').textContent,/Recepção interrompida; não foi possível salvar a desativação/);
+ assert.match(f.$('relayInboxState').textContent,/nenhuma rota será retomada sem confirmação/);
+ assert.doesNotMatch(f.$('relayInboxState').textContent,/raw-secret/);
+ assert.equal(f.$('relayInboxRoutes').options.length,0);assert.equal(f.$('relayInboxCalibration').hidden,false);
+});
