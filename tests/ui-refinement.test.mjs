@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,mkdir,writeFile,readFile,stat,lstat,rm,symlink} from "node:fs/promises";
+import {mkdtemp,mkdir,writeFile,readFile,stat,lstat,realpath,rm,symlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import http from "node:http";
@@ -39,8 +39,16 @@ test("only new valid local project videos attach; no external URLs, old videos o
   await writeFile(join(workspace,"new.mp4"),header);
   await writeFile(join(workspace,"fake.mp4"),Buffer.alloc(12));
   await writeFile(join(outside,"outside.mp4"),header);
-  await symlink(join(outside,"outside.mp4"),join(workspace,"escape.mp4"));
-  const saved=await importGeneratedVideos({workspace,attachmentsDir,since,evidence:["new.mp4","old.mp4","fake.mp4","escape.mp4",join(outside,"outside.mp4"),"https://example.invalid/new.mp4"]});
+  // Windows normally requires elevated symlink privilege for file links.
+  // A directory junction needs no elevation and exercises the same realpath
+  // escape boundary. On Unix keep the original file-link test.
+  let escapeCandidate="escape.mp4";
+  if(process.platform==="win32"){
+    await symlink(outside,join(workspace,"escape-dir"),"junction");
+    escapeCandidate=join("escape-dir","outside.mp4");
+  }else await symlink(join(outside,"outside.mp4"),join(workspace,"escape.mp4"));
+  assert.equal(await realpath(join(workspace,escapeCandidate)),await realpath(join(outside,"outside.mp4")));
+  const saved=await importGeneratedVideos({workspace,attachmentsDir,since,evidence:["new.mp4","old.mp4","fake.mp4",escapeCandidate,join(outside,"outside.mp4"),"https://example.invalid/new.mp4"]});
   assert.equal(saved.length,1);assert.match(saved[0],/^generated-new-.*\.mp4$/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -49,7 +57,13 @@ test("real attachment HTTP handler serves bounded video ranges and rejects inval
  const root=await mkdtemp(join(tmpdir(),"noctan-http-video-")),ATTACHMENTS=join(root,"attachments");
  await mkdir(ATTACHMENTS);
  const data=Buffer.from("0000ftypisom0123456789");await writeFile(join(ATTACHMENTS,"clip.mp4"),data);
- const outside=join(root,"outside.mp4");await writeFile(outside,data);await symlink(outside,join(ATTACHMENTS,"escape.mp4"));
+ const outsideDir=join(root,"outside");await mkdir(outsideDir);
+ const outside=join(outsideDir,"outside.mp4");await writeFile(outside,data);
+ // Windows junction at a video-shaped path is an actual reparse point,
+ // so lstat must reject it just as it rejects a Unix file symlink.
+ if(process.platform==="win32")await symlink(outsideDir,join(ATTACHMENTS,"escape.mp4"),"junction");
+ else await symlink(outside,join(ATTACHMENTS,"escape.mp4"));
+ assert.equal((await lstat(join(ATTACHMENTS,"escape.mp4"))).isSymbolicLink(),true);
  const source=await readFile(new URL("../server.mjs",import.meta.url),"utf8");
  const from=source.indexOf('    if (req.method === "GET" && path.startsWith("/api/attachments/")) {');
  const to=source.indexOf('    if (req.method === "GET" && path === "/api/openai/models")',from);
