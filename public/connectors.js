@@ -252,7 +252,8 @@ export function createConnectorsView({ doc = document, requestFetch = fetch,
     renderIdentity(null);
     clearNonce();
     open.setAttribute('aria-expanded', 'false');
-    open.focus();
+    const closedProfile = open.closest?.("details.profileMenu:not([open])");
+    (closedProfile?.querySelector("summary") || open).focus();
   }
   function show() {
     if (!panel.hidden) return;
