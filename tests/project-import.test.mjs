@@ -135,7 +135,8 @@ test("real server entry routes local preview and one-item confirmation; package 
   result=await handler(req(confirm(row)),{},"/api/projects/import/confirm");assert.equal(result.status,201);
   assert.equal((await f.store.list()).length,1);
   assert.match(server,/"\/project-import.js": "project-import.js"/);
-  assert.match(server,/"\/projects.js", "\/project-import.js"/);
+  assert.match(server,/"\/projects.js": "projects.js"/);
+  assert.match(server,/req\.method === "GET" &&\s*isPublicStaticFile\(path\)/);
   assert.match(readFileSync(new URL("../public/projects.js",import.meta.url),"utf8"),/mountProjectImport\(\{doc,request,onImported:refresh\}\)/);
   assert.ok(JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).build.files.includes("project-import.mjs"));
 });
