@@ -28,6 +28,7 @@
         <div id="workspaceLoadState" class="workspaceLoadState" role="status"><span id="workspaceLoadMessage">Carregando conversas e projetos...</span><button id="workspaceLoadRetry" type="button" hidden>Tentar novamente</button></div>
         <div id="sessions" class="sessions" tabindex="0" role="region" aria-label="Conversas e projetos"></div>
         <div class="sidebarbottom accountFooter">
+          <div class="pcControllerFooter"><button id="pcControllerBtn" type="button" class="ghost pcControllerButton" title="Verificar conexão do PC Controller" aria-label="PC Controller: verificando"><span>PC Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button></div>
           <details id="shellMore" class="shellMore profileMenu">
             <summary id="profileTrigger" class="shellNavRow profileTrigger" aria-label="Perfil e configurações" aria-expanded="false" aria-controls="profilePopover">
               <span class="profileAvatar" id="profileAvatar" aria-hidden="true">Y</span>
@@ -53,7 +54,7 @@
                 </button>
 
                 <div id="connection" class="connection">&bull; Verificando API...</div>
-                <div class="workspaceStatusRow profileStatusRow"><button id="pcControllerBtn" class="ghost pcControllerButton" title="Gerenciar PC Controller"><span>PC-Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button><button id="discoverBtn" class="ghost">↻ Recursos</button></div>
+                <div class="workspaceStatusRow profileStatusRow"><button id="discoverBtn" class="ghost">Recursos</button></div>
                 <span id="workspaceLabel">Escolha qualquer workspace para começar</span>
 
               </div>
@@ -115,6 +116,13 @@
           <div id="projectBoardSearchRow" class="boardSearchRow"><div class="boardSearchInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><input id="projectBoardSearch" class="search" placeholder="Pesquisar threads" aria-label="Pesquisar threads" /></div><button id="projectBoardFilter" class="shellIconButton" type="button" title="Filtrar tarefas ativas e pendentes" aria-label="Filtrar tarefas ativas e pendentes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg></button></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
           <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
+          <form id="projectTaskEditor" class="projectTaskEditor" hidden aria-label="Propor tarefa do projeto">
+            <strong>Nova tarefa</strong><small>Vinculada ao coordenador deste projeto. Só inicia após sua autorização.</small>
+            <label>Título<input id="projectTaskTitle" maxlength="120" required /></label>
+            <label>Instruções<textarea id="projectTaskPrompt" maxlength="40000" rows="4" required></textarea></label>
+            <div id="projectTaskError" role="alert"></div>
+            <div class="projectTaskEditorActions"><button id="projectTaskCancel" type="button" class="ghost">Cancelar</button><button id="projectTaskSubmit" type="submit" class="primary">Criar proposta</button></div>
+          </form>
           <div id="projectBoardContent" class="boardContent" tabindex="0" role="region" aria-label="Threads e artefatos do projeto"></div>
           <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
         </aside>
