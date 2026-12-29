@@ -110,7 +110,7 @@ async function setupAutoUpdater() {
   });
 
   ipcMain.handle("updater:install", () => {
-    if (updateState.status !== "downloaded") {
+    if (isQuitting || updateState.status !== "downloaded" || !isVersionStrictlyNewer(updateState.availableVersion, app.getVersion())) {
       return { ok: false, status: updateState.status };
     }
     // quitAndInstall closes the windows before "before-quit" fires; without this the
@@ -137,7 +137,7 @@ async function setupAutoUpdater() {
   }
 
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false; // only an explicit Update now click may install
   autoUpdater.allowPrerelease = false;
 
   autoUpdater.on("checking-for-update", () => {
