@@ -17,7 +17,7 @@ body::before {
   position: fixed;
   inset: 0 0 auto 0;
   height: 32px;
-  background: #0b0b0b;
+  background: #181818;
   -webkit-app-region: drag;
   z-index: 10000;
 }
@@ -1489,7 +1489,7 @@ main.projectBoardOpen:not(.agentsOpen) .message.user{border:1px solid #3a3a3a;bo
 /* Desktop workspace shell · three panes using the actual app controls.
    Project work keeps navigation visible by default; all sizes are resizable. */
 :root{font-family:"Segoe UI",Inter,system-ui,sans-serif;background:#181818;color:#eee}
-body{background:#181818}body::before{background:#1d1d1d;border-bottom:1px solid #303030}
+body{background:#181818}body::before{background:#181818;border-bottom:1px solid #303030}
 .layout{--shell-nav-width:clamp(270px,20vw,390px);background:#181818}
 .sidebar{width:var(--shell-nav-width);flex:0 0 var(--shell-nav-width);min-width:0;background:#202020;border-right:0;padding:12px 11px 0;gap:3px}
 .shellNavTop{display:flex;align-items:center;height:35px;gap:7px;margin:0 3px 21px}
@@ -1764,3 +1764,31 @@ main>header,main.projectBoardOpen:not(.agentsOpen)>header{min-height:54px;paddin
 
 .voiceFeedbackOption{display:flex;align-items:center;gap:8px;padding:8px 4px 3px;color:#ccc;font-size:12px;cursor:pointer}
 .voiceFeedbackOption input{accent-color:#d6a93b;flex:0 0 auto}
+
+/* Profile must open upward even before JS starts. Keep scroll regions shrinkable
+   so the footer remains in the visible desktop viewport at every window size. */
+.layout{min-height:0}
+.sidebar{min-height:0;overflow:visible}
+.sessions{min-height:0}
+.sidebarbottom.accountFooter{flex:0 0 auto;padding:5px 0 7px}
+.profileMenu{position:relative}
+.profileMenu .profileTrigger{min-height:34px;padding:4px 8px;gap:8px;font-size:13px;border-radius:7px}
+.profileMenu .profileAvatar{width:23px;height:23px;flex:0 0 23px;font-size:12px}
+.profileMenu .profileChevron{width:15px!important;height:15px;flex:0 0 15px!important}
+.profileMenu .profilePopover{
+  position:absolute;top:auto;bottom:calc(100% + 6px);left:0;z-index:220;
+  width:min(250px,calc(100vw - 22px));max-height:calc(100dvh - 84px);
+  min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  padding:5px;border-radius:9px;box-shadow:0 10px 28px #0008;
+}
+.profilePopover .profileIdentity{padding:6px 7px 8px;gap:4px}
+.profilePopover .profileNameEditor input{padding:5px 7px}
+.profilePopover .profileNameEditor button{padding:5px 7px}
+.profileMenu .profilePopover .shellNavRow,.profileMenu .profilePopover .sidebarCredits{min-height:32px;padding:5px 7px;font-size:13px;gap:8px}
+.profileMenu .profilePopover .shellNavRow svg{width:17px;height:17px;flex:0 0 17px}
+.profilePopover .profileVersion{padding:6px 7px 3px}
+main:not(.shellNavClosed) #projectBoardNavToggle{display:none!important}
+main.shellNavClosed #projectBoardNavToggle:not([hidden]){display:grid;place-items:center;width:30px;height:30px;flex:0 0 30px;padding:4px;border:0}
+#projectBoardNavToggle svg{width:18px;height:18px;flex:0 0 18px}
+.workspaceLoadState{margin:0 8px 6px;color:#aaa;font-size:12px;display:grid;gap:6px}
+.workspaceLoadState button{font-size:12px;padding:5px 8px;width:fit-content}
