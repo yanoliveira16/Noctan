@@ -100,6 +100,28 @@ let config = { ...defaults },
 // the resume, every other client just follows the live run.
 const BOOT_ID = randomUUID();
 const bootRecoveryClaims = new Set();
+// Single-process update reservation: requests enter before any await, then
+// the same event loop can atomically reserve a restart only when none are live.
+let desktopUpdateReserved = false, desktopMutationCount = 0, desktopBootRecoveryPending = true;
+export function desktopUpdateBlockReason() {
+  if (desktopUpdateReserved) return "installing";
+  if (active.size || approvals.size || projectStarting.size || projectLaunching.size || desktopMutationCount || desktopBootRecoveryPending) return "busy";
+  return null;
+}
+export function reserveDesktopUpdate() {
+  const reason = desktopUpdateBlockReason();
+  if (reason) return { ok: false, reason };
+  desktopUpdateReserved = true;
+  return { ok: true };
+}
+export function releaseDesktopUpdate() { desktopUpdateReserved = false; }
+function enterDesktopMutation() {
+  if (desktopUpdateReserved) return false;
+  desktopMutationCount++;
+  return true;
+}
+function leaveDesktopMutation() { desktopMutationCount--; }
+
 const BILLING_ERROR_PATTERN = /credit balance is too low|usage limits/i;
 // The backup key lives only in memory here (never in process.env, so the agent's
 // own tools do not inherit it). Once the main key runs out of credit, runs use
@@ -1532,8 +1554,8 @@ function syncProjectSessions() {
 // Future receiver calls this internal sink only after wire validation and local opt-in.
  // No public route writes a relay notice or starts a model. The current release keeps polling OFF.
  async function appendCoordinatorRelayNotice(notice,readPolicy) {
-   if(typeof readPolicy!=="function")return {durable:false};
-   return serializeProjectChange(async()=>{
+   if(typeof readPolicy!=="function"||!enterDesktopMutation())return {durable:false};
+   try { return await serializeProjectChange(async()=>{
      await mkdir(dirname(SESSIONS),{recursive:true});
      const lock=await takeSessionsLock();
      const fs=await import("node:fs/promises");
@@ -1570,7 +1592,7 @@ function syncProjectSessions() {
        if(reserved)projectStarting.delete(notice.sessionId);
        await fs.rm(lock,{recursive:true,force:true});
      }
-   });
+   }); } finally { leaveDesktopMutation(); }
  }
  async function persistProposals(projectIdValue,parentId,input,expectedRevision) {
   return serializeProjectChange(async()=>{
@@ -1888,6 +1910,11 @@ async function relayInboxView(){
   return {...relayInbox.status(),projects:choices};
 }
 const server = http.createServer(async (req, res) => {
+  // A run, project dispatch, remote tool call or other mutation that has begun
+  // is counted even before it has assigned its session/active map entry.
+  const mutating = !["GET","HEAD","OPTIONS"].includes(req.method);
+  if (mutating && !enterDesktopMutation())
+    return json(res, 409, { error: "O Noctan está reiniciando para atualizar. Tente novamente depois." });
   try {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname;
@@ -2360,6 +2387,8 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent && e instanceof ProjectError) json(res,e.status,{error:e.message});
     else if (!res.headersSent) respondError(res, e);
     else res.end();
+  } finally {
+    if (mutating) leaveDesktopMutation();
   }
 });
 // "Toda vez que fecha o Noctan era pra ele voltar de onde parou": runs left
@@ -2408,7 +2437,7 @@ async function recoverInterruptedSessionsForThisBoot() {
 server.listen(PORT, HOST, () => {
   console.log(`Noctan disponível em http://${HOST}:${PORT}`);
   agentRelay.restore().then(()=>relayInbox.restore()).catch(() => {});
-  setTimeout(() => recoverInterruptedSessionsForThisBoot().catch(() => {}), 350);
+  setTimeout(() => recoverInterruptedSessionsForThisBoot().catch(() => {}).finally(() => { desktopBootRecoveryPending = false; }), 350);
 });
 const { WebSocketServer } = await import("ws");
 const { Worker } = await import("node:worker_threads");

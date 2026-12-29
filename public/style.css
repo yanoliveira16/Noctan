@@ -1735,6 +1735,7 @@ main>header,main.projectBoardOpen:not(.agentsOpen)>header{min-height:54px;paddin
 .updateNoticeHead strong{font-size:15px}
 #updateNoticeVersion{font-size:12px;color:#bbb;margin-top:3px}
 #updateNoticeStatus{font-size:12px;line-height:1.45;color:#c5c5c5;margin:12px 0 14px}
+#updateNoticeStatus.updateNoticeBlocked{padding:9px 11px;color:#ffd586;background:#3c3020;border:1px solid #76582c;border-radius:8px;font-weight:600}
 .updateNoticeActions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .updateNoticeActions button{padding:8px 12px;border-radius:8px;font-size:13px}
 .updateNoticeActions button:disabled{opacity:.5;cursor:not-allowed}
