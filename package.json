@@ -46,6 +46,7 @@
       "pc-controller-manager.mjs",
       "embedded-pc-controller.mjs",
       "openai-provider.mjs",
+      "response-preview.mjs",
       "openai-model-catalog.mjs",
       "agent-relay-connector.mjs",
       "agent-relay-hosted.mjs",
