@@ -25,7 +25,7 @@
           <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span></button>
         </nav>
         <div id="shellProjectSection" class="section shellProjectSection">Projetos</div>
-        <div id="sessions" class="sessions"></div>
+        <div id="sessions" class="sessions" tabindex="0" role="region" aria-label="Conversas e projetos"></div>
         <div class="sidebarbottom accountFooter">
           <details id="shellMore" class="shellMore profileMenu">
             <summary id="profileTrigger" class="shellNavRow profileTrigger" aria-label="Perfil e configurações" aria-expanded="false" aria-controls="profilePopover">
@@ -114,7 +114,7 @@
           <div id="projectBoardSearchRow" class="boardSearchRow"><div class="boardSearchInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><input id="projectBoardSearch" class="search" placeholder="Pesquisar threads" aria-label="Pesquisar threads" /></div><button id="projectBoardFilter" class="shellIconButton" type="button" title="Filtrar tarefas ativas e pendentes" aria-label="Filtrar tarefas ativas e pendentes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg></button></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
           <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
-          <div id="projectBoardContent" class="boardContent"></div>
+          <div id="projectBoardContent" class="boardContent" tabindex="0" role="region" aria-label="Threads e artefatos do projeto"></div>
           <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
         </aside>
         <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
@@ -126,7 +126,7 @@
             <div id="projectContent"></div>
           </div>
         </section>
-        <div id="chat" class="chat">
+        <div id="chat" class="chat" tabindex="0" role="region" aria-label="Mensagens da conversa">
           <div class="welcome">
             <div class="biglogo"><img src="/noctan-mark.png" alt="" /></div>
             <h2>Seu trabalho continua aqui.</h2>
