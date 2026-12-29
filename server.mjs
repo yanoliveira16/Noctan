@@ -1,4 +1,5 @@
 import http from "node:http";
+import { QUICK_REPLY_GUIDANCE, createTextPreview, createClaudeTextPreview } from "./response-preview.mjs";
 import { readFile, writeFile, copyFile, mkdir, readdir, stat, lstat } from "node:fs/promises";
 import { existsSync, createReadStream } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
@@ -1061,6 +1062,23 @@ async function runAgent(req, res) {
     sessions[id] = s;
     await saveJson(SESSIONS, sessions);
   };
+  const preview = createTextPreview({
+    emit: text => { if (!ctrl.signal.aborted) send(res, "text_preview", { text }); },
+    redact: sensitiveText,
+    known: () => [process.env.OPENAI_API_KEY, process.env.ANTHROPIC_API_KEY, process.env.NOCTAN_TUNNEL_RUNTIME_KEY, anthropicMainKey, anthropicBackupKey, providerKey],
+  });
+  const appendAssistantBlock = async text => {
+    preview.reset();
+    const liveRun = active.get(id);
+    if (liveRun?.segmentBreakRequested) {
+      assistantRecord = null;
+      liveRun.segmentStart = finalText.length;
+      liveRun.segmentBreakRequested = false;
+    }
+    finalText += text + "\n";
+    send(res, "text", { text });
+    await persistAssistant();
+  };
   try {
     if (provider === "openai") {
       const { runOpenAI } = await import("./openai-provider.mjs");
@@ -1093,7 +1111,7 @@ async function runAgent(req, res) {
         attachments,
         previousResponseId: s.openaiResponseId,
         instructions:
-          config.systemInstructions +
+          config.systemInstructions + QUICK_REPLY_GUIDANCE +
           `\nWorkspace local: ${runWorkspace}. Vault: ${config.vault || "não configurado"}. Use as ferramentas MCP disponíveis quando necessário. Nunca revele segredos.` + projectInstructions,
         mcpConfigPaths: config.mcpConfigPaths,
         mcpServers: { "pc-controller": embeddedPcControllerDefinition(), ...relayDefinition() },
@@ -1102,11 +1120,12 @@ async function runAgent(req, res) {
         approve: askApproval,
         onTool: (name, input) =>
           send(res, "tool", { name, input: redact(input) }),
+        onPreview: text => preview.update(text),
+        onText: text => appendAssistantBlock(text),
       });
       finalText = result.text;
       generatedImageEvidence.push(result.imageEvidence || [], finalText);
       s.openaiResponseId = result.responseId;
-      send(res, "text", { text: finalText });
       await persistAssistant();
       send(res, "result", {
         subtype: "openai_response",
@@ -1131,13 +1150,13 @@ async function runAgent(req, res) {
         type: "preset",
         preset: "claude_code",
         append:
-          config.systemInstructions +
+          config.systemInstructions + QUICK_REPLY_GUIDANCE +
           "\nFollow the project instructions and persistent memory files. Never print secrets. For work with two or more concrete steps, create and maintain a task list with the available TodoWrite or TaskCreate/TaskUpdate tools so the user can follow progress live. When you need the user to choose between options, use the AskUserQuestion tool instead of listing the options in plain text." + projectInstructions,
       },
       additionalDirectories: extra,
       abortController: ctrl,
       permissionMode: "default",
-      includePartialMessages: false,
+      includePartialMessages: true,
       pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
       extraArgs: { chrome: null },
     };
@@ -1231,6 +1250,8 @@ async function runAgent(req, res) {
       let missingSessionResult = null;
       let terminatedToolSession = false;
       let billingSwitched = false;
+      preview.reset();
+      const consumeClaudePreview = createClaudeTextPreview(text => { if (!agentTargetId) preview.update(text); });
       const q = query({ prompt: effectivePrompt, options: opts });
       if (typeof q.supportedCommands === "function") {
         try {
@@ -1256,6 +1277,7 @@ async function runAgent(req, res) {
       }
       try {
       for await (const m of q) {
+      if (consumeClaudePreview(m)) continue;
       if (!dispatch && !retriedBackupKey && isBillingFailure(m) && switchToBackupAnthropicKey()) {
         billingSwitched = true;
         break;
@@ -1351,15 +1373,7 @@ async function runAgent(req, res) {
       if (m.type === "assistant" && !m.agent_id && !agentTargetId) {
         for (const b of m.message?.content || []) {
           if (b.type === "text") {
-            const liveRun = active.get(id);
-            if (liveRun?.segmentBreakRequested) {
-              assistantRecord = null;
-              liveRun.segmentStart = finalText.length;
-              liveRun.segmentBreakRequested = false;
-            }
-            finalText += b.text + "\n";
-            send(res, "text", { text: b.text });
-            await persistAssistant();
+            await appendAssistantBlock(b.text);
           } else if (b.type === "tool_use") {
             const taskList = updateSessionTaskList(s, b.name, b.input, b.id);
             if (taskList) {

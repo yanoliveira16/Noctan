@@ -1112,7 +1112,7 @@ function restoreLiveProgress(sessionId) {
   progressTicker=setInterval(progressHeadline,650);
   $("chat").scrollTop=$("chat").scrollHeight;
 }
-const thinkingMessages=["Pensando...","Lendo o contexto...","Organizando as ideias...","Consultando o Vault...","Conectando ferramentas...","Descombobulando..."];
+const thinkingMessages=["Aguardando resposta do agente..."];
 function formatElapsed(seconds){
   if(seconds<60)return seconds+"s";
   const minutes=Math.floor(seconds/60);
@@ -1202,7 +1202,7 @@ function addProgressEvent(text){
 }
 function updateProgress(text){
   if(!progressUI)return;
-  progressUI.realStatus=/ferramenta|autoriza\u00e7\u00e3o|Erro|Falha/i.test(text)?text:"";
+  progressUI.realStatus=String(text || "");
   addProgressEvent(text);
   progressHeadline();
 }
@@ -1385,6 +1385,7 @@ async function send() {
   sendingViews.set(sendingEpoch, (sendingViews.get(sendingEpoch) || 0) + 1);
   historySendVersion += 1;
   try {
+  if (!state.running && !state.remoteRunning) $("runStatus").textContent = "Preparando sua mensagem...";
   await stopDictationForSend();
   if (viewEpoch !== sendingEpoch || state.loadingSession) return;
   const resumeInterrupted = Boolean(state.resumeInterrupted);
@@ -1392,7 +1393,10 @@ async function send() {
   const targetSessionId = state.current;
   const targetProjectId = state.currentProjectId;
   const quoted=(!resumeInterrupted&&state.editReplayIndex===null&&state.replyTo?.sessionId===targetSessionId&&state.replyTo.projectId===targetProjectId)?state.replyTo:null;
-  if (!resumeInterrupted && !prompt && !state.attachments.length) return;
+  if (!resumeInterrupted && !prompt && !state.attachments.length) {
+    if (!state.running && !state.remoteRunning) $("runStatus").textContent = "Aguardando mensagem";
+    return;
+  }
   if (targetSessionId && !state.running && !resumeInterrupted) {
     const live = await request("/api/sessions/" + encodeURIComponent(targetSessionId)).catch(() => null);
     if (viewEpoch !== sendingEpoch || state.current !== targetSessionId) return;
@@ -1444,11 +1448,13 @@ async function send() {
   const targetMeta = ensureLiveRunMeta(targetSessionId);
   if (targetMeta) { targetMeta.startedAt = Date.now(); targetMeta.events = []; targetMeta.realStatus = ""; targetMeta.active = true; }
   beginProgress(targetSessionId);
+  updateProgress("Enviando sua mensagem");
   let streamSessionId = targetSessionId;
   const sendViewEpoch = viewEpoch;
   const ownsView = () => streamSessionId ? state.current === streamSessionId : viewEpoch === sendViewEpoch && !state.current;
   let response = null;
   let assistant = null;
+  let previewBubble = null;
   let assistantSegmentSeen = assistantSegmentEpoch - 1;
   const ctrl = new AbortController();
   runAbort = ctrl;
@@ -1533,13 +1539,27 @@ async function send() {
             saveDraft();
           }
           if (ownsView()) {
-            await refresh();
+            // Refresh sidebar independently; it must not block visible provider tokens.
+            refresh().catch(() => {});
             updateProgress("Preparando execu\u00e7\u00e3o");
             pollLiveSnapshot(streamSessionId, ctrl.signal);
           }
         }
         if (type === "tasks") { if (ownsView()) renderProgressTasks(data.tasks); continue; }
+        if (type === "text_preview") {
+          if (!ownsView() || ctrl.signal.aborted) continue;
+          if (!previewBubble || !previewBubble.isConnected) {
+            previewBubble = message("assistant", "");
+            previewBubble.dataset.streamPreview = "true";
+            updateProgress("Respondendo");
+          }
+          renderMarkdown(previewBubble, String(data.text || ""));
+          keepProgressLast();
+          continue;
+        }
         if (type === "text") {
+          previewBubble?.remove();
+          previewBubble = null;
           recordLiveRunEvent(streamSessionId, "Respondendo");
           if (!ownsView()) continue;
           updateProgress("Respondendo");
@@ -1583,6 +1603,10 @@ async function send() {
           updateProgress("Execu\u00e7\u00e3o conclu\u00edda");
           addProgressEvent("Resultado: "+data.subtype+" · US$ "+(data.costUsd || 0).toFixed(4));
         }
+        if (["notice","done","error"].includes(type)) {
+          previewBubble?.remove(); previewBubble = null;
+          if (!ownsView()) continue;
+        }
         if (type === "done") updateProgress("Concluído");
         if (type === "error") updateProgress("Erro na execu\u00e7\u00e3o");
         if (type === "notice") addProgressEvent(String(data.text || ""));
@@ -1598,6 +1622,7 @@ async function send() {
     addProgressEvent(e.message);
     message("system", e.message);
   } finally {
+    previewBubble?.remove();
     if (runAbort === ctrl) runAbort = null;
     const finishedMeta = state.liveRuns.get(streamSessionId);
     if (finishedMeta) finishedMeta.active = false;
