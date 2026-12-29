@@ -20,6 +20,15 @@ export function setVoicePrompt(prompt,next) {
   }
   resizeComposer(prompt);
 }
+// The profile uses CSS bottom:100%, so it never depends on JS for direction.
+export function profilePopoverBounds(rect,viewportWidth,viewportHeight){
+  const margin=10, gap=6, chromeHeight=32;
+  const left=Math.max(margin,Math.min(rect.left,viewportWidth-margin-1));
+  const width=Math.max(0,Math.min(250,viewportWidth-left-margin));
+  const bottom=Math.max(chromeHeight,Math.min(viewportHeight-margin,rect.top-gap));
+  const height=Math.max(0,bottom-chromeHeight-margin);
+  return {width,height};
+}
 export function mountUiRefinements(doc=document) {
   const prompt=doc.getElementById("prompt");
   prompt?.addEventListener("input",()=>resizeComposer(prompt));
@@ -33,8 +42,9 @@ export function mountUiRefinements(doc=document) {
     if(!panel||!button)return;
     const rect=button.getBoundingClientRect(),width=Math.min(272,innerWidth-24);
     if(panel===menu&&panel.classList.contains("profilePopover")){
-      panel.style.left=Math.max(12,Math.min(rect.left,innerWidth-width-12))+"px";
-      panel.style.top=Math.max(12,rect.top-panel.offsetHeight-8)+"px";
+      const bounds=profilePopoverBounds(rect,innerWidth,innerHeight);
+      panel.style.width=bounds.width+"px";
+      panel.style.maxHeight=bounds.height+"px";
       return;
     }
     const right=rect.right+8;

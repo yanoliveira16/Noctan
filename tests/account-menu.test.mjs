@@ -54,7 +54,7 @@ test("chat and side panels retain native accessible scrolling with a discreet 6p
  const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
  const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
  for(const id of ["chat","sessions","projectBoardContent"])assert.match(html,new RegExp('id="'+id+'"[^>]*tabindex="0"[^>]*aria-label='));
- const rules=css.slice(css.indexOf("/* Thin native scrollbars"));
+ const rules=css.slice(css.indexOf("/* Thin native scrollbars"),css.indexOf("/* Profile must open upward"));
  assert.match(rules,/\.chat,\.sessions,\.boardContent/);
  assert.match(rules,/::-webkit-scrollbar\{width:6px;height:6px\}/);
  assert.match(rules,/::-webkit-scrollbar-track\{background:transparent\}/);

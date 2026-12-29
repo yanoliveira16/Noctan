@@ -27,9 +27,11 @@ function fixture({list=projects, ss=initialSessions, confirm=true, customRequest
     setAttribute(k,v){this.attributes[k]=String(v);}
     removeAttribute(k){delete this.attributes[k];}
     focus(){doc.activeElement=this;}
+    style={values:{},setProperty:(k,v)=>{this.style.values[k]=v;}};
+    getBoundingClientRect(){return this.id==="shellSidebar"?{left:0,right:280,width:280}:this.id==="projectBoard"?{left:900,right:1440,width:540}:this.tag==="main"?{left:280,right:1440,width:1160}:{left:0,right:1440,width:1440};}
     querySelector(tag){for(const c of this.children){if(c.tag===tag)return c;const match=c.querySelector?.(tag);if(match)return match;}return null;}
   }
-  const elements=new Map(),listeners=new Map(),main=new El("main");
+  const elements=new Map(),listeners=new Map(),main=new El("main");main.parentElement=new El("div","layout");
   const doc={createElement:tag=>new El(tag),querySelector:()=>main,getElementById:id=>{if(!elements.has(id)){const el=new El("div",id);if(["projectMoveModal","projectEditor","projectsPage"].includes(id))el.hidden=true;elements.set(id,el);}return elements.get(id);},addEventListener:(k,v)=>listeners.set(k,v)};
   const calls=[],opened=[],started=[],deleted=[],assigned=[],confirmations=[];
   let items=list.map(x=>({...x})), sessions=ss.map(x=>({...x})), current=null, pid=null;
@@ -289,4 +291,33 @@ test("project custom appearance is scoped by project and falls back to the defau
  f.$("projectCustomizeBtn").onclick();f.$("projectField_icon").value="";f.$("projectField_color").value="";
  await f.$("projectEditorForm").onsubmit({preventDefault(){}});
  assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"◇");
+});
+
+test("startup status+sessions array hydrates actual project view without writing saved history",async()=>{
+ const f=fixture({list:[projects[0]],ss:[initialSessions[0],initialSessions[2]]});
+ const src=(await readFile(new URL("../public/app.js",import.meta.url),"utf8")).replace(/\r\n/g,"\n");
+ const block=src.slice(src.indexOf("async function refresh() {"),src.indexOf("\nfunction agentStatusLabel"));
+ const state={config:{},discovery:{},sessions:[],current:null};
+ const status={config:{provider:"anthropic"},discovery:{providerKeys:{anthropic:true}},sessionCount:2};
+ const calls=[];
+ const scope={state,request:async path=>{calls.push(path);return path==="/api/status"?status:[initialSessions[0],initialSessions[2]];},$:f.$,
+   projectView:f.view,micServerPreferenceInitialized:true,selectedMicId:"default",selectedMicLabel:"",localStorage:{setItem(){}},projectIdFromSession,
+   promptHistoryIndex:0,sentPrompts:[],document:{querySelectorAll:()=>[]},effortLabel:x=>x,
+   updateProviderUI(){},updateTunnelUI(){},updateSessions:()=>f.view.render(),updateCreditBalance(){},updateConnectState(){}};
+ const refresh=new Function(...Object.keys(scope),block+"\nreturn refresh;")(...Object.values(scope));
+ await refresh();assert.deepEqual(calls,["/api/status","/api/sessions"]);assert.equal(state.sessions.length,2);
+ const sessions=f.$("sessions");assert.match(sessions.textContent,/Primal Gods/);assert.match(sessions.textContent,/Sem projeto/);
+ assert.ok(f.calls.some(x=>x.method==="GET"&&x.url==="/api/projects"));
+ assert.ok(f.calls.every(x=>x.method==="GET"));
+});
+test("actual sidebar and threads resizer handles change widths on pointer and keyboard, stop at bounds",async()=>{
+ const f=fixture();await f.view.refresh();
+ const nav=f.$("shellSidebarResize"),board=f.$("projectBoardResize"),layout=f.main.parentElement;
+ nav.onpointerdown({button:0,pointerId:1,preventDefault(){}});f.listeners.get("pointermove")({clientX:350});
+ assert.equal(layout.style.values["--shell-nav-width"],"350px");f.listeners.get("pointerup")();
+ f.listeners.get("pointermove")({clientX:500});assert.equal(layout.style.values["--shell-nav-width"],"350px");
+ nav.onkeydown({key:"ArrowLeft",preventDefault(){}});assert.equal(layout.style.values["--shell-nav-width"],"256px");
+ board.onpointerdown({button:0,pointerId:2,preventDefault(){}});f.listeners.get("pointermove")({clientX:800});
+ assert.equal(f.main.style.values["--project-board-width"],"640px");f.listeners.get("pointercancel")();
+ board.onkeydown({key:"ArrowRight",preventDefault(){}});assert.equal(f.main.style.values["--project-board-width"],"516px");
 });

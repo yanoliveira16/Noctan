@@ -2738,20 +2738,35 @@ async function refreshSessionSummaries() {
   } finally { summaryPollBusy = false; }
 }
 setInterval(() => refreshSessionSummaries().catch(() => {}), 2500);
-refresh()
-  .then(async () => {
-    const requested = new URLSearchParams(location.search).get("session");
-    const interrupted = state.sessions.find((session) => session.inFlight);
-    const latest = [...state.sessions].sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
-    const selected = requested && state.sessions.some(session => session.id === requested)
-      ? requested
-      : interrupted?.id || latest?.id;
-    if (selected) await loadSession(selected); else newSession(null);
+let bootWorkspaceReady=false,bootWorkspaceLoading=false;
+async function hydrateWorkspaceAtBoot() {
+  if(bootWorkspaceReady||bootWorkspaceLoading)return;
+  bootWorkspaceLoading=true;
+  const epoch=viewEpoch;
+  const panel=$("workspaceLoadState"),label=$("workspaceLoadMessage"),retry=$("workspaceLoadRetry");
+  show(panel,true);show(retry,false);
+  label.textContent="Carregando conversas e projetos...";
+  try {
+    await refresh();
+    // Hydration is read-only; preserve user navigation made during loading.
+    if(epoch===viewEpoch&&!state.current&&!state.running&&!state.remoteRunning){
+      const requested = new URLSearchParams(location.search).get("session");
+      const interrupted = state.sessions.find(session=>session.inFlight);
+      const latest=[...state.sessions].sort((a,b)=>String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")))[0];
+      const selected=requested&&state.sessions.some(session=>session.id===requested)?requested:interrupted?.id||latest?.id;
+      if(selected)await loadSession(selected);else newSession(null);
+    }
+    bootWorkspaceReady=true;
+    show(panel,false);
     recoverInterruptedSessionsAtBoot();
-  })
-  .catch((e) => message("system", e.message));
-
-
+  } catch {
+    // Never equate a failed read with missing data or overwrite the saved profile.
+    label.textContent="Não foi possível carregar agora. Tente novamente.";
+    show(retry,true);
+  } finally {bootWorkspaceLoading=false;}
+}
+$("workspaceLoadRetry").onclick=()=>hydrateWorkspaceAtBoot();
+hydrateWorkspaceAtBoot();
 
 setTimeout(() => prewarmStt().catch(() => {}), 600);
 

@@ -25,6 +25,7 @@
           <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span></button>
         </nav>
         <div id="shellProjectSection" class="section shellProjectSection">Projetos</div>
+        <div id="workspaceLoadState" class="workspaceLoadState" role="status"><span id="workspaceLoadMessage">Carregando conversas e projetos...</span><button id="workspaceLoadRetry" type="button" hidden>Tentar novamente</button></div>
         <div id="sessions" class="sessions" tabindex="0" role="region" aria-label="Conversas e projetos"></div>
         <div class="sidebarbottom accountFooter">
           <details id="shellMore" class="shellMore profileMenu">
@@ -34,8 +35,8 @@
               <svg class="profileChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
             <div id="profilePopover" class="shellSidePopover profilePopover" aria-label="Perfil e configurações">
-              <div class="profileIdentity"><strong>Seu perfil local</strong><small>Nome de exibição no Noctan, separado das contas de IA.</small>
-                <label class="profileNameLabel" for="profileNameField">Nome de exibição</label>
+              <div class="profileIdentity">
+                <label class="profileNameLabel" for="profileNameField" title="Preferência local, independente das contas de IA">Nome de exibição local</label>
                 <div class="profileNameEditor"><input id="profileNameField" type="text" maxlength="48" autocomplete="off"><button id="profileNameSave" type="button">Salvar</button></div>
               </div>
               <div class="profileMenuGroup" aria-label="Preferências">
@@ -66,7 +67,7 @@
         <header>
           <div>
             <div class="titleRow">
-              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Recolher navegação" aria-label="Recolher navegação" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h16"/></svg></button>
+              <button id="projectBoardNavToggle" class="ghost projectFocusButton" type="button" title="Mostrar navegação" aria-label="Mostrar navegação" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h16"/></svg></button>
               <div class="threadProjectLine"><button id="threadProjectBadge" type="button" class="threadProjectBadge">Sem projeto</button><button id="threadProjectMove" type="button" title="Mover esta conversa" aria-label="Mover esta conversa" hidden>↗</button></div>
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>

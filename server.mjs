@@ -1720,8 +1720,9 @@ async function discover() {
     activeSessions: [...active.keys()],
   };
 }
-async function staticFile(res, path) {
-  const files = {
+// One exact allowlist for both the HTTP gate and response. Every public ES
+// module in the renderer import graph must appear here (checked over HTTP).
+const PUBLIC_STATIC_FILES = Object.freeze({
     "/": "index.html",
     "/app.js": "app.js",
     "/connectors.js": "connectors.js",
@@ -1729,11 +1730,15 @@ async function staticFile(res, path) {
     "/project-import.js": "project-import.js",
     "/message-reply.js": "message-reply.js",
     "/ui-refinement.js": "ui-refinement.js",
+    "/account-menu.js": "account-menu.js",
+    "/voice-earcon.js": "voice-earcon.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
-  };
-  if (!files[path]) return json(res, 404, { error: "Não encontrado" });
-  const file = join(BASE, "public", files[path]);
+});
+function isPublicStaticFile(path) { return Object.hasOwn(PUBLIC_STATIC_FILES, path); }
+async function staticFile(res, path) {
+  if (!isPublicStaticFile(path)) return json(res, 404, { error: "Não encontrado" });
+  const file = join(BASE, "public", PUBLIC_STATIC_FILES[path]);
   const ext = path.endsWith(".js")
     ? "text/javascript"
     : path.endsWith(".css")
@@ -1971,7 +1976,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/message-reply.js", "/ui-refinement.js", "/style.css", "/noctan-mark.png"].includes(path)
+      isPublicStaticFile(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
