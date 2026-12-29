@@ -22,13 +22,13 @@
           <div id="shellSearchWrap" hidden><input id="sessionSearch" class="search" placeholder="Buscar projetos e conversas" aria-label="Buscar projetos e conversas" /></div>
           <button id="projectBtn" class="projectNavButton shellNavRow" type="button" title="Projetos" aria-label="Projetos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projetos</span></button>
           <button id="projectLibraryBtn" class="shellNavRow" type="button" title="Anexos do projeto selecionado" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4ZM10 4h4v16h-4ZM16 5l4-1 3 15-4 1Z"/></svg><span>Sua biblioteca</span></button>
-          <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span><small>Indisponível</small></button>
+          <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span></button>
           <button id="connectorsBtn" class="shellNavRow" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 3 3m3-3-6 6m9 0 3 3M4 20l4-4m-2-2 4 4 9-9a3 3 0 0 0-4-4Z"/></svg><span class="connectorNavLabel">Plugins</span></button>
-          <details class="shellMore"><summary class="shellNavRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m6 0h1m6 0h1"/></svg><span>Mais</span></summary>
+          <details id="shellMore" class="shellMore"><summary class="shellNavRow" aria-label="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m6 0h1m6 0h1"/></svg><span>Mais</span><span class="shellFlyoutArrow" aria-hidden="true">›</span></summary><div class="shellSidePopover">
             <button id="connectBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v5m8-5v5M6 7h12v5a6 6 0 0 1-12 0ZM12 18v4"/></svg><span>Conectar tudo</span></button>
             <button id="settingsBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Personalização</span></button>
             <button id="updateBtn" class="shellNavRow shellSubRow" type="button" title="Verificar atualizações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2m0 5v-5h5"/></svg><span>Atualizações</span></button>
-          </details>
+          </div></details>
         </nav>
         <div id="shellProjectSection" class="section shellProjectSection">Projetos</div>
         <div id="sessions" class="sessions"></div>
@@ -37,6 +37,8 @@
             <span class="creditsIcon">&#9684;</span><span>Créditos</span><strong id="creditBalance">Ver na Anthropic</strong>
           </button>
           <div id="connection" class="connection">&bull; Verificando API...</div>
+          <div class="workspaceStatusRow"><button id="pcControllerBtn" class="ghost pcControllerButton" title="Gerenciar PC Controller"><span>PC-Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button><button id="discoverBtn" class="ghost">↻ Recursos</button></div>
+          <span id="workspaceLabel">Escolha qualquer workspace para começar</span>
         </div>
       </aside>
       <div id="shellSidebarResize" class="shellResize sidebarResize" role="separator" aria-label="Redimensionar navegação" aria-orientation="vertical" tabindex="0"></div>
@@ -49,18 +51,16 @@
               <h1 id="conversationTitle">Novo chat</h1>
               <button id="agentsBtn" class="agentsButton" hidden>Agents <span id="agentsCount">0</span></button>
               <button id="projectBoardToggle" class="ghost" type="button" hidden>Threads do projeto</button>
-            <button id="newWindow" class="newWindowButton" title="Abrir outra janela">↗ Nova janela</button>
+            <button id="newWindow" class="newWindowButton" title="Abrir outra janela" aria-label="Abrir outra janela"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m-1-6-9 9M11 5H4v15h15v-7"/></svg></button>
             </div>
-            <span id="workspaceLabel"
-              >Escolha qualquer workspace para começar</span
-            >
           </div>
           <div class="headerRight">
-            <button id="pcControllerBtn" class="ghost pcControllerButton" title="Gerenciar PC Controller"><span>PC-Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button>
+            <button id="projectCustomizeBtn" class="shellIconButton" type="button" title="Personalizar projeto" aria-label="Personalizar projeto" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18v2h2L19 7l-2-2L4 18Zm11-11 2 2"/></svg></button>
+
             <button id="usageBtn" class="ghost" hidden aria-hidden="true" tabindex="-1">
               ◔ Uso · <span id="cost">US$ 0,0000</span>
             </button>
-            <button id="discoverBtn" class="ghost">↻ Recursos</button>
+
             <button id="projectFocusSettings" class="ghost projectFocusButton" type="button" title="Personalização" aria-label="Personalização"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg></button>
           </div>
         </header>
@@ -90,7 +90,7 @@
               <button id="projectBoardClose" type="button" title="Recolher painel" aria-label="Recolher painel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3Zm12 0v16"/></svg></button>
             </div>
           </div>
-          <div class="boardIdentity"><span class="boardProjectMark" aria-hidden="true">◈</span><strong id="projectBoardName"></strong></div>
+          <div class="boardIdentity"><span id="projectBoardMark" class="boardProjectMark" aria-hidden="true">◈</span><strong id="projectBoardName"></strong></div>
           <div id="projectBoardSearchRow" class="boardSearchRow"><div class="boardSearchInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><input id="projectBoardSearch" class="search" placeholder="Pesquisar threads" aria-label="Pesquisar threads" /></div><button id="projectBoardFilter" class="shellIconButton" type="button" title="Filtrar tarefas ativas e pendentes" aria-label="Filtrar tarefas ativas e pendentes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg></button></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
           <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
@@ -137,8 +137,9 @@
           <div id="slashMenu" class="slashMenu" hidden></div>
           <div class="promptShell"><button id="attachImage" class="iconButton" title="Anexar arquivo" aria-label="Anexar arquivo">+</button><textarea
             id="prompt"
-            rows="2"
-            placeholder="Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)"
+            rows="1"
+            aria-label="Mensagem ao Noctan"
+            placeholder="Faça uma pergunta ou inicie uma tarefa..."
           ></textarea><div class="micControl">
                 <button id="dictate" class="iconButton micButton" title="Falar e transcrever" aria-label="Falar e transcrever">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11v1a7 7 0 0 1-14 0v-1M12 19v3M8 22h8"/></svg>
@@ -458,6 +459,7 @@
         <p class="hint">Escolha uma pasta e um contexto só para este projeto. As conversas avulsas continuam separadas.</p>
         <form id="projectEditorForm" class="projectForm">
           <label>Nome do projeto<input id="projectField_name" required maxlength="120" placeholder="Ex.: Primal Gods" autocomplete="off"/></label>
+          <div class="projectAppearance"><label>Ícone do projeto<input id="projectField_icon" maxlength="16" list="projectIconChoices" placeholder="Ex.: ⚡, 🎮, ⚓" autocomplete="off" /></label><datalist id="projectIconChoices"><option value="⚡"/><option value="🎮"/><option value="⚓"/><option value="🏴"/><option value="🎨"/><option value="🌐"/><option value="🚀"/><option value="🛠️"/><option value="◆"/><option value="★"/></datalist><label>Cor<select id="projectField_color"><option value="">Automática</option><option value="gold">Dourado</option><option value="blue">Azul</option><option value="green">Verde</option><option value="pink">Rosa</option><option value="purple">Violeta</option><option value="orange">Laranja</option><option value="gray">Cinza</option></select></label></div>
           <label>Descrição<textarea id="projectField_description" rows="2" maxlength="2000" placeholder="O que estamos construindo?"></textarea></label>
           <div class="projectFormDivider">Onde trabalhar</div>
           <label>Pasta local (caminho absoluto, opcional)<input id="projectField_workspace" placeholder="C:\projetos\primal-gods" autocomplete="off" maxlength="2048"/><small class="hint">Vazio usa o workspace geral em conversas manuais; para encaminhar tarefas automaticamente, conecte uma pasta própria.</small></label>

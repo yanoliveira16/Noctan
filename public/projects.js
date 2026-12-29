@@ -53,6 +53,9 @@ export function createProjectsView({doc = document, request, sessions, currentSe
   const collapsed = new Set(),sidebarSeen=new Set();
   const pinned=new Set();try{for(const id of JSON.parse(globalThis.localStorage?.getItem("noctan.pinnedProjects")||"[]"))if(typeof id==="string")pinned.add(id);}catch{}
   function savePinned(){try{globalThis.localStorage?.setItem("noctan.pinnedProjects",JSON.stringify([...pinned]));}catch{}}
+  const colors=new Set(["gold","blue","green","pink","purple","orange","gray"]);
+  const iconOf=p=>typeof p?.icon==="string"&&p.icon.length<=16&&p.icon.trim()?p.icon:"◇";
+  const colorOf=p=>colors.has(p?.color)?"projectColor-"+p.color:"";
   const tone=name=>[...String(name||"")].reduce((n,c)=>(n+c.charCodeAt(0))%5,0);
   let boardData=null,boardProject=null,boardTab="threads",boardClosed=false,boardInFlight=false,boardNext=0,boardError="",boardSignature="",boardNavOpen=true,boardWide=false,boardFilterActive=false;
   const boardSeen=new Set(),boardSelected=new Set(),boardGroupCollapsed=new Set(["completed"]);
@@ -175,6 +178,8 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     editorId = p?.id || null;
     $("projectEditorTitle").textContent = p ? "Editar projeto" : "Novo projeto";
     for (const key of ["name","description","workspace","repo","instructions","context"]) $("projectField_" + key).value = textOr(p?.[key]);
+    $("projectField_icon").value=textOr(p?.icon);
+    $("projectField_color").value=colors.has(p?.color)?p.color:"";
     $("projectField_shareThreadContext").checked = p ? Boolean(p.shareThreadContext) : true;
     $("projectEditorError").textContent = ""; $("projectEditor").hidden = false;
     $("projectField_name").focus();
@@ -185,6 +190,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const id = editorId, editorEpoch = editorSequence;
     const body = {};
     for (const key of ["name","description","workspace","repo","instructions","context"]) body[key] = $("projectField_" + key).value.trim();
+    for(const key of ["icon","color"]){const value=$("projectField_"+key).value.trim();if(value||id&&find(id)?.[key])body[key]=value;}
     body.shareThreadContext = $("projectField_shareThreadContext").checked;
     if (!body.name) { $("projectEditorError").textContent = "Informe o nome do projeto."; return; }
     const previous = id ? find(id) : null;
@@ -196,7 +202,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
       if (id && p.id !== id) throw Error("O servidor não confirmou a edição do projeto.");
       const next = items.findIndex(item=>item.id===p.id);
       if(next < 0) items.push(p); else items[next]=p;
-      if (editorSequence === editorEpoch) { closeEditor(); await openProject(p.id, {reload:false}); }
+      if (editorSequence === editorEpoch) { closeEditor(); if(id===currentProjectId()&&!pageOpen)invalidate();else await openProject(p.id, {reload:false}); }
       await refresh();
     } catch (err) {
       if (editorSequence === editorEpoch && !$("projectEditor").hidden) $("projectEditorError").textContent = textOr(err.message,"Não foi possível salvar o projeto.");
@@ -227,7 +233,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
       toggle.setAttribute("aria-label",(collapsed.has(id)?"Expandir ":"Recolher ")+(p?.name || "Sem projeto"));
       toggle.setAttribute("aria-expanded",String(!collapsed.has(id)));
       const title = button("","projectGroupName",()=>safeCall(()=>openProject(id)));
-      if(id){const mark=make("span","projectNavMark tone"+tone(p?.name),"◇");mark.setAttribute("aria-hidden","true");title.append(mark);}
+      if(id){const mark=make("span","projectNavMark tone"+tone(p?.name)+" "+colorOf(p),iconOf(p));mark.setAttribute("aria-hidden","true");title.append(mark);}
       title.append(make("span","projectNavName",p?.name||"Sem projeto"));
       title.title = p?.name || "Conversas sem projeto";
       if (id && (id === currentProjectId() || (pageOpen && detail === id))) head.classList.add("selected");
@@ -264,7 +270,11 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     badge.classList.toggle("assigned",Boolean(id));
     badge.classList.toggle("archived",Boolean(p?.archived));
     for(let i=0;i<5;i++)badge.classList.toggle("tone"+i,Boolean(id)&&i===tone(p?.name));
+    badge.setAttribute("data-project-icon",iconOf(p));
+    for(const color of colors)badge.classList.toggle("projectColor-"+color,p?.color===color);
     badge.onclick = () => safeCall(()=>openProject(id));
+    $("projectCustomizeBtn").hidden=!p||Boolean(p.unavailable);
+    $("projectCustomizeBtn").onclick=()=>showEditor(p);
     const workspace = id && !p ? "Workspace não confirmado" : textOr(p?.effectiveWorkspace, textOr(p?.workspace, textOr(globalWorkspace(),"Configure seu workspace")));
     const label = [workspace, textOr(p?.repo)].filter(Boolean).join(" · ");
     $("workspaceLabel").textContent = label; $("workspaceLabel").title=label;
@@ -272,12 +282,12 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     $("threadProjectMove").disabled = Boolean(currentSession() && (active(currentSession()) || sessions().find(s=>s.id===currentSession())?.projectRole));
     $("threadProjectMove").onclick = () => showMove(currentSession());
   }
-  function projectIcon(name) { const icon=make("span","projectIcon",textOr(name,"?").trim().slice(0,2).toUpperCase()); icon.setAttribute("aria-hidden","true"); return icon; }
+  function projectIcon(name,p) { const icon=make("span","projectIcon tone"+tone(name)+" "+colorOf(p),p?iconOf(p):textOr(name,"?").trim().slice(0,2).toUpperCase()); icon.setAttribute("aria-hidden","true"); return icon; }
   function makeCard(group) {
     const p=group.project, name=p?.name||"Sem projeto", card=make("article","projectCard" + (p?.archived?" archived":""));
     const top=make("div","projectCardTop"), heading=make("div","projectCardHeading");
     heading.append(make("h3","",name),make("small","",p?.archived?"Arquivado":p?.unavailable?"Indisponível":countLabel(group.sessions.length)));
-    top.append(projectIcon(name),heading,button("→","projectCardArrow",()=>safeCall(()=>openProject(p?.id||null))));
+    top.append(projectIcon(name,p),heading,button("→","projectCardArrow",()=>safeCall(()=>openProject(p?.id||null))));
     card.append(top,make("p","projectCardDescription",textOr(p?.description,p?"Sem descrição":"Conversas avulsas, sem instruções de projeto.")));
     if(p?.repo || p?.workspace) {
       const details=make("div","projectCardMeta");
@@ -427,6 +437,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     $("projectBoardToggle").setAttribute("aria-expanded",String(showPanel));
     if(!showPanel)return;
     $("projectBoardName").textContent=p.name;
+    const boardMark=$("projectBoardMark");boardMark.textContent=iconOf(p);boardMark.className="boardProjectMark tone"+tone(p.name)+" "+colorOf(p);
     const term=$("projectBoardSearch").value.trim().toLowerCase();
     const tasks=boardData?.threads||[];
     const sig=JSON.stringify([boardTab,term,boardData,boardError,[...boardSelected],[...boardGroupCollapsed],boardFilterActive,currentSession(),p.updatedAt,Math.floor(Date.now()/60000)]);
@@ -489,19 +500,31 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const artifacts=(boardData.artifacts||[]).filter(artValid);
     function appendArtifacts(parent,items,library=false){
       if(!items.length)return;
+      const wrap=make("div","boardArtifactCarousel");
       const strip=make("div","boardArtifactStrip"+(library?" boardLibraryStrip":""));
+      strip.setAttribute("aria-label","Artefatos, deslize para ver mais");
+      strip.setAttribute("tabindex","0");
       for(const item of items){
-        const card=make("a","boardArtifact");card.href=item.url;card.target="_blank";card.rel="noopener noreferrer";card.title=item.name;
-        const ext=item.name.split(".").at(-1).toLowerCase(),preview=make("span","boardArtifactPreview");
+        const ext=item.name.split(".").at(-1).toLowerCase(),video=["mp4","webm"].includes(ext);
+        const card=make(video?"div":"a","boardArtifact");if(!video){card.href=item.url;card.target="_blank";card.rel="noopener noreferrer";}card.title=item.name;
+        const preview=make("span","boardArtifactPreview");
         if(["png","jpg","jpeg","webp","gif","bmp"].includes(ext)){
           const img=make("img","");img.src=item.url;img.alt="";img.loading="lazy";
           img.onerror=()=>{preview.replaceChildren(make("span","",ext.toUpperCase()));};preview.append(img);
+        }else if(video){
+          const play=button("▶","boardVideoPlay",()=>{
+            const player=make("video","boardVideo");player.controls=true;player.playsInline=true;player.preload="metadata";player.src=item.url;
+            player.setAttribute("aria-label",item.name);preview.replaceChildren(player);
+            player.play()?.catch(()=>{});
+          });play.title="Reproduzir "+item.name;play.setAttribute("aria-label",play.title);preview.append(play);
         }else preview.append(make("span","",ext===item.name.toLowerCase()?"ARQ":ext.slice(0,8).toUpperCase()));
         const thread=tasks.find(t=>t.id===item.sessionId),label=make("span","boardArtifactCopy");
         label.append(make("strong","",item.name),make("small","",library?(thread?.title||"Anexo do projeto"):"Arquivo da thread"));
         card.append(preview,label);strip.append(card);
       }
-      parent.append(strip);
+      wrap.append(strip);
+      if(items.length>1){const next=button("›","boardArtifactNext",()=>strip.scrollBy?.({left:Math.max(150,strip.clientWidth*.8),behavior:"smooth"}));next.setAttribute("aria-label","Mais artefatos");wrap.append(next);}
+      parent.append(wrap);
     }
     if(boardTab==="artifacts"){
       const library=make("section","boardArtifacts"),title=make("div","boardArtifactTitle");
@@ -516,7 +539,7 @@ export function createProjectsView({doc = document, request, sessions, currentSe
     const orphanArtifacts=artifacts.filter(item=>!item.sessionId||item.sessionId===coord?.id||!tasks.some(t=>t.id===item.sessionId));
     if(orphanPrs.length||orphanArtifacts.length){
       const related=make("section","boardArtifacts");
-      related.append(make("div","boardArtifactTitle","Artefatos do coordenador / projeto"));
+      related.append(make("div","boardArtifactTitle","Artefatos"));
       appendPrs(related,orphanPrs,true);appendArtifacts(related,orphanArtifacts,true);content.append(related);
     }
     const relativeTime=value=>{

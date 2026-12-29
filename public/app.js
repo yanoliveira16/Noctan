@@ -1,3 +1,4 @@
+import { mountUiRefinements, setVoicePrompt, createInlineVideo } from "./ui-refinement.js";
 import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
 import { messageReplyReference, bindReplyGesture } from "./message-reply.js";
 const $ = (id) => document.getElementById(id);
@@ -304,7 +305,10 @@ function appendMessageAttachments(element, attachments, altText) {
     if (!src) continue;
     const mime = typeof item === "object" ? String(item?.type || "") : "";
     const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(name);
-    if (isImage) {
+    const isVideo=/^video\/(?:mp4|webm)$/i.test(mime)||/\.(mp4|webm)$/i.test(name);
+    const player=isVideo?createInlineVideo(document,src,name):null;
+    if(player)gallery.append(player);
+    else if (isImage) {
       const image = document.createElement("img");
       image.src = src;
       image.alt = name || altText;
@@ -2175,6 +2179,7 @@ function pcmBase64(samples) {
 const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
 let speechRecognition = null;
 let speechBase = "";
+let speechEpoch = -1;
 let speechFinal = "";
 let speechActive = false;
 let speechStopPromise = null;
@@ -2182,7 +2187,8 @@ let speechStopResolve = null;
 let speechLastError = "";
 
 function updateSpeechPrompt(interim = "") {
-  $("prompt").value = [speechBase, speechFinal, interim].filter(Boolean).join(" ").trim();
+  if(speechEpoch!==viewEpoch)return;
+  setVoicePrompt($("prompt"),[speechBase, speechFinal, interim].filter(Boolean).join(" ").trim());saveDraft();
 }
 function finishSpeechSession() {
   speechActive = false;
@@ -2197,6 +2203,7 @@ function finishSpeechSession() {
 }
 async function startLegacyRecording() {
   if ($("dictate").classList.contains("recording")) return;
+  speechEpoch=viewEpoch;
   if (SpeechRecognitionAPI && selectedMicId === "default") {
     const recognition = new SpeechRecognitionAPI();
     recognition.lang = "pt-BR";
@@ -2288,7 +2295,7 @@ async function stopLegacyRecording() {
       method: "POST",
       body: JSON.stringify({ audio }),
     });
-    if (result.text) $("prompt").value = [$("prompt").value.trim(), result.text].filter(Boolean).join(" ");
+    if (result.text&&speechEpoch===viewEpoch) {setVoicePrompt($("prompt"),[$("prompt").value.trim(), result.text].filter(Boolean).join(" "));saveDraft();}
     $("runStatus").textContent = "Transcri\u00e7\u00e3o conclu\u00edda";
   } catch (error) {
     $("runStatus").textContent = "Falha na transcri\u00e7\u00e3o";
@@ -2329,6 +2336,7 @@ let sttBuffered = [];
 let sttBufferedBytes = 0;
 let sttFinishingBeforeReady = false;
 let sttActive = false;
+let sttEpoch = -1;
 let sttBase = "";
 let sttPartial = "";
 let sttDone = null;
@@ -2388,7 +2396,7 @@ $("voiceFinish").onclick = () => stopRecording();
 $("voiceCancel").onclick = async () => {
   voiceDiscard = true;
   await stopRecording();
-  $("prompt").value = sttBase;
+  if(sttEpoch===viewEpoch){$("prompt").value = sttBase;saveDraft();}
   $("runStatus").textContent = "Ditado descartado";
   endVoiceVisual();
 };
@@ -2405,7 +2413,7 @@ async function releaseStreamingMic() {
 }
 function commitStreamingText(text) {
   sttPartial = text || "";
-  $("prompt").value = [sttBase, sttPartial].filter(Boolean).join(" ").trim();
+  if(sttEpoch===viewEpoch){setVoicePrompt($("prompt"),[sttBase, sttPartial].filter(Boolean).join(" ").trim());saveDraft();}
 }
 function resolveStreamingStop() {
   if (sttResolve) sttResolve();
@@ -2415,6 +2423,7 @@ function resolveStreamingStop() {
 async function startRecording() {
   if (sttActive || $("dictate").classList.contains("recording")) return;
   sttActive = true;
+  sttEpoch=viewEpoch;
   sttBase = $("prompt").value.trim();
   sttPartial = "";
   voiceDiscard = false;
@@ -2441,7 +2450,7 @@ async function startRecording() {
         sttSocket = null;
         ws.close();
         resolveStreamingStop();
-        if (!sttPartial) await startLegacyRecording();
+        if (!sttPartial&&sttEpoch===viewEpoch) await startLegacyRecording();
         return;
       }
       if (event.type === "partial") {
@@ -2599,6 +2608,7 @@ $("prompt").onkeydown = (e) => {
   }
 };
 $("prompt").addEventListener("input", () => { slashSelection = 0; renderSlashMenu(); saveDraft(); });
+mountUiRefinements(document);
 $("cancel").onclick = async () => {
   if (state.current)
     await request("/api/cancel", {
