@@ -16,10 +16,14 @@ export async function runOpenAI({
   allowTools = true,
   approve,
   onTool,
+  onPreview,
+  onText,
+  createClient = options => new OpenAI(options),
+  connectTools = connectMcpTools,
 }) {
-  const client = new OpenAI({ apiKey });
+  const client = createClient({ apiKey });
   const mcp = allowTools
-    ? await connectMcpTools(mcpConfigPaths, mcpServers)
+    ? await connectTools(mcpConfigPaths, mcpServers)
     : { tools: [], call: async () => "", close: async () => {} };
   const local = new Map(allowTools ? localTools.map(t=>[t.name,t]) : []);
   const tools = allowTools
@@ -34,9 +38,10 @@ export async function runOpenAI({
   let response;
   let input = [{ role: "user", content }];
   const imageEvidence = [];
+  const visibleBlocks = [];
   try {
     for (let turn = 0; turn < 20; turn += 1) {
-      response = await client.responses.create(
+      const stream = client.responses.stream(
         {
           model: model || "gpt-5.4",
           reasoning: { effort: effort || "medium" },
@@ -48,16 +53,40 @@ export async function runOpenAI({
         },
         { signal },
       );
+      // Only public output_text deltas. Reasoning, tool arguments and metadata
+      // must never be rendered as a response. Preview is not a history record.
+      let partial = "";
+      for await (const event of stream) {
+        if (signal?.aborted) throw signal.reason || Error("Execução cancelada");
+        if (event.type !== "response.output_text.delta") continue;
+        partial += String(event.delta || "");
+        onPreview?.(partial);
+      }
+      response = await stream.finalResponse();
+      if (signal?.aborted) throw signal.reason || Error("Execução cancelada");
+      if (response.status === "failed" || response.status === "incomplete") {
+        throw Error(response.error?.message || "A resposta do provedor não foi concluída.");
+      }
+      const completedText = response.output_text || "";
+      if (completedText) {
+        visibleBlocks.push(completedText);
+        await onText?.(completedText);
+      }
       const calls = (response.output || []).filter(
         (item) => item.type === "function_call",
       );
-      if (!calls.length)
+      if (!calls.length) {
+        if (!visibleBlocks.length) {
+          visibleBlocks.push("(Sem resposta textual)");
+          await onText?.(visibleBlocks[0]);
+        }
         return {
-          text: response.output_text || "(Sem resposta textual)",
+          text: visibleBlocks.map(text => text + "\n").join(""),
           responseId: response.id,
           usage: response.usage || null,
           imageEvidence,
         };
+      }
 
       input = [];
       for (const call of calls) {
