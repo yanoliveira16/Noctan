@@ -71,11 +71,8 @@ test("replay uses saved authoritative reference once; recovery and other executi
 
 test("HTTP static gate serves actual reply module with JS MIME and nosniff",async()=>{
   const server=readFileSync(new URL("../server.mjs",import.meta.url),"utf8");
-  const source=server.substring(server.indexOf("async function staticFile("),server.indexOf("async function migrateL"));
-  const allow=server.match(/req\.method === "GET" &&\s*(\[[^\n]+\])\.includes\(path\)\s*\)\s*return await staticFile/);
-  assert.ok(allow,"real GET gate exists");
-  const paths=JSON.parse(allow[1]);
-  assert.ok(paths.includes("/message-reply.js"));
+  const source=server.substring(server.indexOf("const PUBLIC_STATIC_FILES"),server.indexOf("async function migrateL"));
+  assert.match(server,/req\.method === "GET" &&\s*isPublicStaticFile\(path\)\s*\)\s*return await staticFile/);
   const {readFile}=await import("node:fs/promises"),{join}=await import("node:path"),{fileURLToPath}=await import("node:url");
   const base=fileURLToPath(new URL("..",import.meta.url));
   const serve=new Function("join","BASE","PORT","readFile","json",source+"\nreturn staticFile;")(join,base,4177,readFile,()=>assert.fail("unexpected 404"));
