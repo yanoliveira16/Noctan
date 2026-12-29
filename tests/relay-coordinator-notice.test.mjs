@@ -39,13 +39,15 @@ test("host sink writes marker and notice together, no run or public route to app
  const SESSIONS=join(root,"sessions.json"), lock=SESSIONS+".lock";
  await writeFile(SESSIONS,JSON.stringify({[session.id]:session}));
  const active=new Set(),projectStarting=new Set(),deletedSessions={};let state={[session.id]:session};
- const run=new Function("serializeProjectChange","mkdir","dirname","SESSIONS","takeSessionsLock","agentRelay","active","projectStarting","deletedSessions","selectedProject","projects","requireHandoffWorkspace","withoutDeletedSessions","mergeSessions","loadJson","stageCoordinatorRelayNotice","randomUUID","initial", "let sessions=initial;"+fn+";return appendCoordinatorRelayNotice;");
- const sink=run(f=>f(),mkdir,dirname,SESSIONS,async()=>{await mkdir(lock);return lock;},{status:()=>({...policy,status:"connected",identityState:"verified"})},active,projectStarting,deletedSessions,
+ let mutationCount=0,reserved=false;const enterDesktopMutation=()=>{if(reserved)return false;mutationCount++;return true;};const leaveDesktopMutation=()=>mutationCount--;
+ const run=new Function("enterDesktopMutation","leaveDesktopMutation","serializeProjectChange","mkdir","dirname","SESSIONS","takeSessionsLock","agentRelay","active","projectStarting","deletedSessions","selectedProject","projects","requireHandoffWorkspace","withoutDeletedSessions","mergeSessions","loadJson","stageCoordinatorRelayNotice","randomUUID","initial", "let sessions=initial;"+fn+";return appendCoordinatorRelayNotice;");
+ const sink=run(enterDesktopMutation,leaveDesktopMutation,f=>f(),mkdir,dirname,SESSIONS,async()=>{await mkdir(lock);return lock;},{status:()=>({...policy,status:"connected",identityState:"verified"})},active,projectStarting,deletedSessions,
  async()=>project,{},async()=>{},x=>x,(disk,mem)=>({...mem,...disk}),async p=>JSON.parse(await readFile(p,"utf8")),stageCoordinatorRelayNotice,randomUUID,state);
- assert.equal((await sink(notice,async()=>policy)).durable,true);
+ reserved=true;assert.equal((await sink(notice,async()=>policy)).durable,false);assert.equal(mutationCount,0);reserved=false;
+ assert.equal((await sink(notice,async()=>policy)).durable,true);assert.equal(mutationCount,0);
  assert.equal((await sink(notice,async()=>policy)).durable,true);
  let onDisk=JSON.parse(await readFile(SESSIONS,"utf8"));
  assert.equal(onDisk[session.id].messages.length,1);assert.deepEqual(Object.keys(onDisk),[session.id]);assert.equal(onDisk[session.id].pendingPrompt,"preserved");
- active.add(session.id);assert.equal((await sink(notice,async()=>policy)).durable,false);assert.equal(projectStarting.size,0);
+ active.add(session.id);assert.equal((await sink(notice,async()=>policy)).durable,false);assert.equal(projectStarting.size,0);assert.equal(mutationCount,0);
  }finally{await rm(root,{recursive:true,force:true});}
 });

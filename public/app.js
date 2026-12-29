@@ -2789,28 +2789,38 @@ mountProfileName();
 const updateNotice=window.noctanUpdater ? createUpdateNotice({
   updater:{
     getStatus:()=>window.noctanUpdater.getStatus(),
-    installNow:()=>window.noctanUpdater.installNow(),
+    installNow:version=>window.noctanUpdater.installNow(version),
   },
-  canInstall:async()=>{
-    if(state.running||state.remoteRunning||state.agentSending.size)return false;
-    const sessions=await request("/api/sessions").catch(()=>null);
-    return Array.isArray(sessions)&&!sessions.some(s=>s.liveActive)&&!state.running&&!state.remoteRunning&&!state.agentSending.size;
-  },
+  canInstall:async()=>!localUpdateBlockReason(),
 }) : null;
 window.addEventListener("storage",event=>{
   if(event.key==="noctan.deferredVersion")updateNotice?.deferFromOtherWindow(event.newValue);
 });
 
+function localUpdateBlockReason() {
+  if(state.running||state.remoteRunning||state.agentSending.size)return "busy";
+  if(sttActive||voiceFeedback.busy||$("dictate").classList.contains("recording"))return "voice";
+  return null;
+}
+let updaterLastStatus = null, updaterPollBusy = false, updaterRevision = -1;
 function renderUpdaterStatus(status = {},force=false) {
+  if(Number.isFinite(status.revision)){
+    if(status.revision<updaterRevision)return;
+    updaterRevision=status.revision;
+  }
+  updaterLastStatus = status;
+  const localBlock=localUpdateBlockReason();
+  if(status.status==="downloaded"&&localBlock&&!status.installBlockedReason)status={...status,installBlockedReason:localBlock};
   if ($("appVersion") && status.currentVersion) $("appVersion").textContent = "v" + status.currentVersion;
   const button = $("updateBtn");
   if (!button) return;
   const current = status.status || "idle";
-  button.disabled = current === "checking";
+  button.disabled = current === "checking" || current === "installing";
   const label=$("updateMenuLabel");
   if(current==="checking") label.textContent="Verificando...";
   else if(current==="available"||current==="downloading") label.textContent="Atualização disponível";
-  else if(current==="downloaded") label.textContent="Reiniciar para atualizar";
+  else if(current==="downloaded") label.textContent=status.installBlockedReason?"Atualização pronta — aguardando":"Reiniciar para atualizar";
+  else if(current==="installing") label.textContent="Reiniciando para atualizar…";
   else if(current==="error") label.textContent="Atualizações";
   else label.textContent="Atualizações";
   button.title = current==="downloaded"?"Nova versão pronta para instalar":"Verificar atualizações";
@@ -2819,6 +2829,13 @@ function renderUpdaterStatus(status = {},force=false) {
 if (window.noctanUpdater) {
   window.noctanUpdater.getStatus().then(status=>renderUpdaterStatus(status)).catch(() => {});
   window.noctanUpdater.onStatus(status=>renderUpdaterStatus(status));
+  // IPC only: no session transcript reads or provider calls while waiting.
+  setInterval(async()=>{
+    if(updaterPollBusy||updaterLastStatus?.status!=="downloaded")return;
+    updaterPollBusy=true;
+    try{renderUpdaterStatus(await window.noctanUpdater.getStatus());}catch{/* keep the last status; the install guard is still authoritative */}
+    finally{updaterPollBusy=false;}
+  },2000);
   $("updateBtn").onclick = async () => {
     try {
       const status = await window.noctanUpdater.getStatus();

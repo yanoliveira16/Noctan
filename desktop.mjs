@@ -20,6 +20,8 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let serverForUpdates = null;
+let updateInstallReserved = false;
 
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -74,21 +76,34 @@ export function isVersionStrictlyNewer(candidate, current) {
 
 const updateState = {
   status: "idle",
+  revision: 0,
   currentVersion: app.getVersion(),
   availableVersion: null,
   percent: 0,
   message: "",
 };
 
+function currentUpdateStatus() {
+  const installBlockedReason = updateState.status === "downloaded" ?
+    (serverForUpdates ? serverForUpdates.desktopUpdateBlockReason() : "verifying") : null;
+  return { ...updateState, installBlockedReason };
+}
 function broadcastUpdateStatus() {
   for (const window of BrowserWindow.getAllWindows()) {
-    window.webContents.send("updater:status", { ...updateState });
+    window.webContents.send("updater:status", currentUpdateStatus());
   }
 }
 
 function setUpdateState(patch) {
   Object.assign(updateState, patch);
+  updateState.revision++;
   broadcastUpdateStatus();
+}
+function recoverFailedUpdateInstall() {
+  updateInstallReserved = false;
+  isQuitting = false;
+  serverForUpdates?.releaseDesktopUpdate();
+  setUpdateState({ status: "downloaded", message: "Não foi possível iniciar a instalação. Tente novamente.", installError: true });
 }
 
 // Squirrel.Mac only installs updates into a Developer ID-signed app; ad-hoc
@@ -101,22 +116,31 @@ function macUpdatesSupported() {
 async function setupAutoUpdater() {
   const updatesBlocked = process.platform === "darwin" && !macUpdatesSupported();
 
-  ipcMain.handle("updater:get-status", () => ({ ...updateState }));
+  ipcMain.handle("updater:get-status", () => currentUpdateStatus());
 
   ipcMain.handle("updater:check", async () => {
-    if (!app.isPackaged || updatesBlocked) return { ...updateState };
+    if (!app.isPackaged || updatesBlocked || updateInstallReserved || updateState.status === "downloaded") return currentUpdateStatus();
     await autoUpdater.checkForUpdates();
-    return { ...updateState };
+    return currentUpdateStatus();
   });
 
-  ipcMain.handle("updater:install", () => {
-    if (isQuitting || updateState.status !== "downloaded" || !isVersionStrictlyNewer(updateState.availableVersion, app.getVersion())) {
-      return { ok: false, status: updateState.status };
+  ipcMain.handle("updater:install", (_event, expectedVersion) => {
+    if (isQuitting || updateInstallReserved || updateState.status !== "downloaded" ||
+        expectedVersion !== updateState.availableVersion || !isVersionStrictlyNewer(updateState.availableVersion, app.getVersion())) {
+      return { ok: false, reason: updateInstallReserved ? "installing" : "stale", status: currentUpdateStatus() };
     }
-    // quitAndInstall closes the windows before "before-quit" fires; without this the
-    // tray's close handler hides the window and the app never quits (Squirrel.Mac waits forever).
+    // This is the authoritative shared guard, not a renderer snapshot.
+    // Reserving synchronously also rejects new runs from other windows/mobile
+    // before quitAndInstall executes in the next event-loop turn.
+    const reservation = serverForUpdates?.reserveDesktopUpdate() || { ok: false, reason: "verifying" };
+    if (!reservation.ok) return { ...reservation, status: currentUpdateStatus() };
+    updateInstallReserved = true;
     isQuitting = true;
-    setImmediate(() => autoUpdater.quitAndInstall(true, true));
+    setUpdateState({ status: "installing", installError: false, message: "Reiniciando para atualizar…" });
+    setImmediate(() => {
+      try { autoUpdater.quitAndInstall(true, true); }
+      catch { recoverFailedUpdateInstall(); }
+    });
     return { ok: true };
   });
 
@@ -181,6 +205,7 @@ async function setupAutoUpdater() {
     }
     setUpdateState({
       status: "downloaded",
+      installError: false,
       availableVersion: info.version,
       percent: 100,
       message: `Noctan v${info.version} pronto para instalar.`,
@@ -188,6 +213,7 @@ async function setupAutoUpdater() {
   });
 
   autoUpdater.on("error", (error) => {
+    if (updateInstallReserved) { recoverFailedUpdateInstall(); return; }
     setUpdateState({
       status: "error",
       message: String(error?.message || error).slice(0, 500),
@@ -203,7 +229,7 @@ let updaterReady = false;
 let lastUpdateCheck = 0;
 function checkForUpdatesOnOpen() {
   if (!updaterReady || Date.now() - lastUpdateCheck < 10 * 60000) return;
-  if (["checking", "downloading", "downloaded"].includes(updateState.status)) return;
+  if (["checking", "downloading", "downloaded", "installing"].includes(updateState.status)) return;
   lastUpdateCheck = Date.now();
   autoUpdater.checkForUpdates().catch((error) => {
     setUpdateState({
@@ -229,6 +255,7 @@ async function createWindow(targetUrl = APP_URL) {
   // stores when an installation has a customized profile path.
   process.env.NOCTAN_DATA_DIR = join(app.getPath("userData"), "data");
   const serverModule = await import("./server.mjs");
+  serverForUpdates = serverModule;
   await waitForServer();
   await import("./mobile-gateway.mjs");
 

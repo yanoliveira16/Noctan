@@ -65,3 +65,37 @@ test("chat and side panels retain native accessible scrolling with a discreet 6p
  assert.match(rules,/forced-colors:active/);
  assert.doesNotMatch(rules,/overflow:\s*hidden|scrollbar-width:\s*none|display:\s*none/);
 });
+
+test("downloaded update shows blocked reason without a click, re-enables after idle, and never auto-installs",async()=>{
+ const a=fixture(),b=fixture();let calls=0,latest={...ready,installBlockedReason:"busy"};
+ const updater={getStatus:async()=>latest,installNow:async version=>{assert.equal(version,ready.availableVersion);calls++;return {ok:true}}};
+ const first=createUpdateNotice({...a,updater}),second=createUpdateNotice({...b,updater});
+ first.render(latest);second.render(latest);
+ for(const f of [a,b]){
+  assert.equal(f.$("updateNoticeInstall").disabled,true);
+  assert.match(f.$("updateNoticeStatus").textContent,/tarefas em execução/);
+  assert.equal(f.$("updateNoticeStatus").className,"updateNoticeBlocked");
+  await f.$("updateNoticeInstall").onclick();
+ }
+ assert.equal(calls,0);
+ latest={...ready,installBlockedReason:null};
+ first.render(latest);second.render(latest);
+ assert.equal(a.$("updateNoticeInstall").disabled,false);assert.equal(b.$("updateNoticeInstall").disabled,false);
+ assert.equal(calls,0);
+ await a.$("updateNoticeInstall").onclick();
+ assert.equal(calls,1);
+ second.render({...latest,status:"installing"});
+ assert.equal(b.$("updateNoticeInstall").disabled,true);
+ assert.match(b.$("updateNoticeStatus").textContent,/Reiniciando/);
+ await b.$("updateNoticeInstall").onclick();assert.equal(calls,1);
+});
+
+test("main-side rejection after the renderer check displays the reason, retry remains explicit",async()=>{
+ const f=fixture();let calls=0;const busy={...ready,installBlockedReason:"busy"};
+ const view=createUpdateNotice({...f,updater:{getStatus:async()=>ready,installNow:async()=>{calls++;return {ok:false,reason:"busy",status:busy};}}});
+ view.render(ready);await f.$("updateNoticeInstall").onclick();
+ assert.equal(calls,1);assert.equal(f.$("updateNoticeInstall").disabled,true);
+ assert.match(f.$("updateNoticeStatus").textContent,/tarefas em execução/);
+ view.render({...ready,installBlockedReason:null});assert.equal(f.$("updateNoticeInstall").disabled,false);
+ assert.equal(calls,1);
+});
