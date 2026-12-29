@@ -1,3 +1,4 @@
+import { createVoiceFeedback, bindVoiceButton } from "./voice-earcon.js";
 import { mountProfileName, createUpdateNotice } from "./account-menu.js";
 import { mountUiRefinements, setVoicePrompt, createInlineVideo } from "./ui-refinement.js";
 import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
@@ -2202,6 +2203,9 @@ function pcmBase64(samples) {
 }
 
 
+const voiceFeedback = createVoiceFeedback();
+$("voiceFeedbackEnabled").checked = voiceFeedback.enabled;
+$("voiceFeedbackEnabled").onchange = () => voiceFeedback.setEnabled($("voiceFeedbackEnabled").checked);
 const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
 let speechRecognition = null;
 let speechBase = "";
@@ -2227,8 +2231,8 @@ function finishSpeechSession() {
   speechStopPromise = null;
   speechRecognition = null;
 }
-async function startLegacyRecording() {
-  if ($("dictate").classList.contains("recording")) return;
+async function startLegacyRecording(intent = voiceFeedback.currentId) {
+  if (!voiceFeedback.isCurrent(intent) || $("dictate").classList.contains("recording")) return;
   speechEpoch=viewEpoch;
   if (SpeechRecognitionAPI && selectedMicId === "default") {
     const recognition = new SpeechRecognitionAPI();
@@ -2253,13 +2257,17 @@ async function startLegacyRecording() {
       updateSpeechPrompt(interim.trim());
       $("runStatus").textContent = interim.trim() ? "Transcrevendo ao vivo..." : "Ouvindo...";
     };
+    recognition.onaudiostart = () => voiceFeedback.captured(intent);
     recognition.onerror = (event) => {
+      voiceFeedback.abort(intent);
       speechLastError = event.error || "indisponível";
       if (event.error === "not-allowed" || event.error === "service-not-allowed" || event.error === "network") {
         $("runStatus").textContent = "Reconhecimento ao vivo indisponível; tente o modo local";
       }
     };
     recognition.onend = () => {
+      if (speechStopPromise && !speechLastError) voiceFeedback.finish(intent);
+      else voiceFeedback.abort(intent);
       const failed = speechLastError && !speechFinal;
       finishSpeechSession();
       if (failed) $("runStatus").textContent = "Reconhecimento ao vivo indisponível. Use Chrome ou selecione outro microfone para o modo local.";
@@ -2276,10 +2284,15 @@ async function startLegacyRecording() {
     }
   }
   try {
-    microphoneStream = await navigator.mediaDevices.getUserMedia({
+    const acquired = await navigator.mediaDevices.getUserMedia({
       audio: { ...(selectedMicId === "default" ? {} : { deviceId: { exact: selectedMicId } }), echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    if (!voiceFeedback.isCurrent(intent)) { acquired.getTracks().forEach(track => track.stop()); return; }
+    microphoneStream = acquired;
     audioContext = new AudioContext();
+    const captureContext=audioContext;
+    if(captureContext.state==="suspended") await captureContext.resume();
+    if(!voiceFeedback.isCurrent(intent)||audioContext!==captureContext)return;
     audioChunks = [];
     audioSource = audioContext.createMediaStreamSource(microphoneStream);
     audioProcessor = audioContext.createScriptProcessor(4096, 1, 1);
@@ -2290,13 +2303,17 @@ async function startLegacyRecording() {
     audioProcessor.connect(silentOutput);
     silentOutput.connect(audioContext.destination);
     $("dictate").classList.add("recording");
+    voiceFeedback.captured(intent);
     $("runStatus").textContent = "Gravando localmente... transcri\u00e7\u00e3o ao parar";
   } catch (error) {
+    if (!voiceFeedback.isCurrent(intent)) return;
+    voiceFeedback.abort(intent);
+    await releaseStreamingMic();
     message("system", "N\u00e3o foi poss\u00edvel abrir o microfone: " + error.message);
   }
 }
 
-async function stopLegacyRecording() {
+async function stopLegacyRecording(intent) {
   if (speechRecognition) {
     if (!speechStopPromise) {
       speechStopPromise = new Promise(resolve => { speechStopResolve = resolve; });
@@ -2305,7 +2322,10 @@ async function stopLegacyRecording() {
     await Promise.race([speechStopPromise, new Promise(resolve => setTimeout(resolve, 2000))]);
     return;
   }
-  if (!$("dictate").classList.contains("recording") || !audioContext) return;
+  if (!$("dictate").classList.contains("recording") || !audioContext) {
+    if (audioContext||microphoneStream) await releaseStreamingMic();
+    return;
+  }
   $("dictate").classList.remove("recording");
   const sampleRate = audioContext.sampleRate;
   audioProcessor.disconnect();
@@ -2314,6 +2334,7 @@ async function stopLegacyRecording() {
   await audioContext.close();
   microphoneStream = null;
   audioContext = null;
+  voiceFeedback.finish(intent);
   $("runStatus").textContent = "Transcrevendo localmente...";
   try {
     const audio = pcmBase64(resampleAudio(audioChunks, sampleRate));
@@ -2421,7 +2442,7 @@ function analyzeVoiceLevel(samples) {
 $("voiceFinish").onclick = () => stopRecording();
 $("voiceCancel").onclick = async () => {
   voiceDiscard = true;
-  await stopRecording();
+  await stopRecording({audible:false});
   if(sttEpoch===viewEpoch){$("prompt").value = sttBase;saveDraft();}
   $("runStatus").textContent = "Ditado descartado";
   endVoiceVisual();
@@ -2435,7 +2456,11 @@ async function releaseStreamingMic() {
     microphoneStream.getTracks().forEach((track) => track.stop());
     microphoneStream = null;
   }
-  if (audioContext) { await audioContext.close().catch(() => {}); audioContext = null; }
+  if (audioContext) {
+    const closing=audioContext;
+    audioContext=null;
+    await closing.close().catch(() => {});
+  }
 }
 function commitStreamingText(text) {
   sttPartial = text || "";
@@ -2447,7 +2472,8 @@ function resolveStreamingStop() {
   sttDone = null;
 }
 async function startRecording() {
-  if (sttActive || $("dictate").classList.contains("recording")) return;
+  if (sttActive || sttSocket || voiceFeedback.busy || $("dictate").classList.contains("recording")) return;
+  const intent = voiceFeedback.begin();
   sttActive = true;
   sttEpoch=viewEpoch;
   sttBase = $("prompt").value.trim();
@@ -2462,21 +2488,43 @@ async function startRecording() {
     const ws = warm.ws;
     sttReady = warm.ready;
     sttSocket = ws;
+    ws.onerror = () => {
+      if(sttSocket===ws){
+        voiceFeedback.abort(intent);
+        $("runStatus").textContent = "Falha na conexão local de voz";
+      }
+    };
+    ws.onclose = async () => {
+      if (sttSocket!==ws) return;
+      if (!sttActive) { resolveStreamingStop(); return; }
+      voiceFeedback.abort(intent);
+      sttActive = false;
+      $("dictate").classList.remove("recording");
+      await releaseStreamingMic();
+      endVoiceVisual();
+      sttSocket = null;
+      resolveStreamingStop();
+      setTimeout(() => prewarmStt().catch(() => {}), 250);
+    };
     if (sttReady) $("runStatus").textContent = "Transcrevendo ao vivo...";
     ws.onmessage = async ({ data }) => {
+      if (sttSocket!==ws) return;
       let event;
       try { event = JSON.parse(data); } catch { return; }
       if (event.type === "error") {
         const error = String(event.error || "Falha no reconhecimento");
         $("runStatus").textContent = error;
+        const fallback=!sttPartial&&sttEpoch===viewEpoch&&voiceFeedback.isCurrent(intent);
+        if (fallback) voiceFeedback.interrupt(intent);
+        else voiceFeedback.abort(intent);
+        sttActive = false;
+        sttSocket = null;
+        $("dictate").classList.remove("recording");
         await releaseStreamingMic();
         endVoiceVisual();
-        sttActive = false;
-        $("dictate").classList.remove("recording");
-        sttSocket = null;
         ws.close();
         resolveStreamingStop();
-        if (!sttPartial&&sttEpoch===viewEpoch) await startLegacyRecording();
+        if (fallback&&voiceFeedback.isCurrent(intent)) await startLegacyRecording(intent);
         return;
       }
       if (event.type === "partial") {
@@ -2486,6 +2534,11 @@ async function startRecording() {
       }
       if (event.type === "final") {
         if (!voiceDiscard) commitStreamingText(event.text);
+        if (sttActive) {
+          voiceFeedback.abort(intent);
+          sttActive=false;
+          await releaseStreamingMic();
+        }
         endVoiceVisual();
         $("runStatus").textContent = "Transcri\u00e7\u00e3o conclu\u00edda";
         sttSocket = null;
@@ -2505,14 +2558,19 @@ async function startRecording() {
     };
     try {
       await resolveMic();
-        microphoneStream = await navigator.mediaDevices.getUserMedia({
+      if (!voiceFeedback.isCurrent(intent)||sttSocket!==ws) return;
+        const acquired = await navigator.mediaDevices.getUserMedia({
           audio: {
             ...(selectedMicId === "default" ? {} : { deviceId: { exact: selectedMicId } }),
             echoCancellation: true, noiseSuppression: true, autoGainControl: true,
           },
         });
-
+        if (!voiceFeedback.isCurrent(intent)||sttSocket!==ws) { acquired.getTracks().forEach(track=>track.stop()); return; }
+        microphoneStream=acquired;
         audioContext = new AudioContext();
+        const captureContext=audioContext;
+        if(captureContext.state==="suspended") await captureContext.resume();
+        if(!voiceFeedback.isCurrent(intent)||sttSocket!==ws||audioContext!==captureContext)return;
         audioSource = audioContext.createMediaStreamSource(microphoneStream);
         audioProcessor = audioContext.createScriptProcessor(4096, 1, 1);
         audioProcessor.onaudioprocess = (e) => {
@@ -2538,39 +2596,39 @@ async function startRecording() {
         audioProcessor.connect(silent);
         silent.connect(audioContext.destination);
         $("dictate").classList.add("recording");
+        voiceFeedback.captured(intent);
   $("runStatus").textContent = "Ouvindo desde agora... preparando transcri\u00e7\u00e3o";
 
     } catch (error) {
+      if (sttSocket!==ws) return;
+      voiceFeedback.abort(intent);
       sttActive = false;
+      sttSocket = null;
       $("runStatus").textContent = "Microfone indisponível: " + error.message;
       ws.close();
       await releaseStreamingMic();
       endVoiceVisual();
       resolveStreamingStop();
     }
-  ws.onerror = () => { $("runStatus").textContent = "Falha na conex\u00e3o local de voz"; };
-    ws.onclose = async () => {
-      if (!sttActive) return;
-      sttActive = false;
-      $("dictate").classList.remove("recording");
-      await releaseStreamingMic();
-      endVoiceVisual();
-      sttSocket = null;
-      resolveStreamingStop();
-      setTimeout(() => prewarmStt().catch(() => {}), 250);
-    };
+
   } catch (error) {
     sttActive = false;
-    await startLegacyRecording();
+    voiceFeedback.interrupt(intent);
+    if (voiceFeedback.isCurrent(intent)) await startLegacyRecording(intent);
   }
 }
-async function stopRecording() {
+async function stopRecording({audible=true}={}) {
+  const intent=voiceFeedback.currentId;
+  voiceFeedback.requestStop(intent,{audible});
   if (sttSocket) {
+    if(sttDone)return sttDone;
     const ws = sttSocket;
     if (!sttDone) sttDone = new Promise((resolve) => { sttResolve = resolve; });
+    const done=sttDone;
     sttActive = false;
     $("dictate").classList.remove("recording");
     await releaseStreamingMic();
+    voiceFeedback.finish(intent);
     endVoiceVisual();
     if (ws.readyState === WebSocket.OPEN) {
       if (sttReady) ws.send(JSON.stringify({ type: "finish" }));
@@ -2581,7 +2639,7 @@ async function stopRecording() {
       resolveStreamingStop();
     }
     const completed = await Promise.race([
-      sttDone.then(() => true),
+      done.then(() => true),
       new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
     ]);
     if (!completed) {
@@ -2595,14 +2653,16 @@ async function stopRecording() {
     return;
   }
   endVoiceVisual();
-  await stopLegacyRecording();
+  await stopLegacyRecording(intent);
+  if (!speechRecognition) voiceFeedback.finish(intent);
 }
 
 stopDictationForSend = stopRecording;
-$("dictate").onclick = () => {
-  if ($("dictate").classList.contains("recording")) stopRecording();
-  else startRecording();
-};
+bindVoiceButton($("dictate"),{
+  start:()=>startRecording().catch(()=>{}),stop:options=>stopRecording(options).catch(()=>{}),
+  isActive:()=>voiceFeedback.active||sttActive||$("dictate").classList.contains("recording"),
+  prime:()=>voiceFeedback.prime()
+});
 $("prompt").onkeydown = (e) => {
   const slash = slashMatches();
   if (slash.length && ["ArrowUp","ArrowDown","Tab","Enter"].includes(e.key)) {
