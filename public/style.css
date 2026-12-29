@@ -1738,3 +1738,26 @@ main>header,main.projectBoardOpen:not(.agentsOpen)>header{min-height:54px;paddin
 .updateNoticeActions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .updateNoticeActions button{padding:8px 12px;border-radius:8px;font-size:13px}
 .updateNoticeActions button:disabled{opacity:.5;cursor:not-allowed}
+
+/* Thin native scrollbars: preserve wheel, touch, drag and keyboard scrolling. */
+:is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){
+  scrollbar-width:thin;scrollbar-color:#535353 transparent;
+}
+:is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea):hover,
+:is(.chat,.sessions,.boardContent,.agentTranscript,.agentsList,.projectsPage,.profilePopover):focus-within{
+  scrollbar-color:#777 transparent;
+}
+@supports selector(::-webkit-scrollbar){
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){scrollbar-width:auto;scrollbar-color:auto}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar{width:6px;height:6px}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-track{background:transparent}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb{background:#535353;border-radius:6px}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb:hover,
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea):focus-within::-webkit-scrollbar-thumb{background:#777}
+}
+/* A focusable scroll region preserves PageUp/PageDown without affecting composer. */
+:is(#chat,#sessions,#projectBoardContent):focus-visible{outline:1px solid #777;outline-offset:-2px}
+@media (forced-colors:active){
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){scrollbar-width:auto;scrollbar-color:auto}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb{background:ButtonText}
+}
