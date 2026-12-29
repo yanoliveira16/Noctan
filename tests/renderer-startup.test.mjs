@@ -76,11 +76,24 @@ test("boot read failure shows retry, then hydrates the existing most recent sess
  const els=new Map(),$=id=>{if(!els.has(id))els.set(id,{hidden:false,textContent:""});return els.get(id)};
  const state={current:null,sessions:[],running:false,remoteRunning:false};
  let failures=1,recover=0;const selected=[];
- const scope={$,"show":(e,on)=>e.hidden=!on,state,viewEpoch:0,location:{search:""},
+ const scope={$,"show":(e,on)=>e.hidden=!on,state,viewEpoch:0,location:{search:""},projectIdFromSession:s=>s?.projectId||null,projectCoordinatorId:id=>"project-coordinator-"+id,
    refresh:async()=>{if(failures--)throw Error("temporary read failure");state.sessions=[{id:"latest",updatedAt:"2026-12-29T00:01:00Z",projectId:"pg"}];},
    loadSession:async id=>selected.push(id),newSession:()=>assert.fail("must not replace saved session"),recoverInterruptedSessionsAtBoot:()=>recover++};
  const run=new Function(...Object.keys(scope),source+"\nreturn hydrateWorkspaceAtBoot;")(...Object.values(scope));
  await run();assert.equal($("workspaceLoadRetry").hidden,false);assert.equal(state.sessions.length,0);assert.equal(recover,0);
  await run();assert.equal($("workspaceLoadState").hidden,true);assert.deepEqual(selected,["latest"]);assert.equal(recover,1);
  await run();assert.equal(recover,1);
+});
+
+test("startup opens existing canonical coordinator, but explicit worker deep link is preserved",async()=>{
+ const source=appSource.slice(appSource.indexOf("let bootWorkspaceReady="),appSource.indexOf('setTimeout(() => prewarmStt()',appSource.indexOf("let bootWorkspaceReady="))).replace(/hydrateWorkspaceAtBoot\(\);\s*$/,"");
+ for(const [search,expected] of [["","project-coordinator-pg"],["?session=worker","worker"]]){
+   const els=new Map(),$=id=>{if(!els.has(id))els.set(id,{hidden:false,textContent:""});return els.get(id)};
+   const selected=[],state={current:null,sessions:[],running:false,remoteRunning:false};
+   const scope={$,"show":(e,on)=>e.hidden=!on,state,viewEpoch:0,location:{search},projectIdFromSession:s=>s?.projectId||null,projectCoordinatorId:id=>"project-coordinator-"+id,
+     refresh:async()=>{state.sessions=[{id:"worker",projectId:"pg",projectRole:"worker",updatedAt:"2026-12-29T01:30:00Z"},{id:"project-coordinator-pg",projectId:"pg",projectRole:"coordinator",updatedAt:"2026-12-29T01:00:00Z"}];},
+     loadSession:async id=>selected.push(id),newSession:()=>assert.fail("no new session on boot"),recoverInterruptedSessionsAtBoot:()=>{}};
+   const run=new Function(...Object.keys(scope),source+"\nreturn hydrateWorkspaceAtBoot;")(...Object.values(scope));
+   await run();assert.deepEqual(selected,[expected]);
+ }
 });
