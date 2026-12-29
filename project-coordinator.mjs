@@ -82,10 +82,11 @@ export function projectBoard(project,sessions,{running=new Set(),waiting=new Set
         artifacts.set(name,{name,url:"/api/attachments/"+encodeURIComponent(name),sessionId:s.id});
     }
     const active=running.has(s.id), queued=Boolean(s.pendingPrompt), preparing=launching.has(s.id);
-    const status=waiting.has(s.id)||queued&&!preparing||billing.has(s.id)?"waiting":
-      active||preparing?"running":s.inFlight?"idle":s.projectLastRun?.status==="completed"?"completed":"idle";
-    return {id:s.id,title:s.title,role:s.projectRole||"thread",status,queued:queued&&!preparing,preparing,active,
-      interrupted:Boolean(s.inFlight&&!active),billingBlocked:billing.has(s.id),pendingPrompt:queued&&!preparing?s.pendingPrompt:null,
+    const awaitingUser=waiting.has(s.id), billingBlocked=!active&&!preparing&&billing.has(s.id);
+    const status=awaitingUser?"waiting":active||preparing?"running":queued||billingBlocked?"waiting":
+      s.inFlight?"idle":s.projectLastRun?.status==="completed"?"completed":"idle";
+    return {id:s.id,title:s.title,role:s.projectRole||"thread",status,queued:queued&&!preparing,preparing,active,awaitingUser,
+      interrupted:Boolean(s.inFlight&&!active),billingBlocked,pendingPrompt:queued&&!preparing?s.pendingPrompt:null,
       launchError:s.projectDispatchError||null,startedAt:s.inFlight?.startedAt||s.projectLastRun?.startedAt||null,updatedAt:s.updatedAt,
       runStatus:s.projectLastRun?.status||null,provider:s.provider||null};
   }).sort((a,b)=>String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")));
