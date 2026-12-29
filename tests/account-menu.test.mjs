@@ -49,3 +49,17 @@ test("navigation preserves original control IDs inside profile popover and no un
  assert.match(profile,/Ver na Anthropic/);assert.doesNotMatch(profile,/Plano Pro|5 horas|US\$ 200/);
  const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");assert.match(css,/profileMenu.*profilePopover/);
 });
+
+test("chat and side panels retain native accessible scrolling with a discreet 6px scrollbar",()=>{
+ const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+ const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
+ for(const id of ["chat","sessions","projectBoardContent"])assert.match(html,new RegExp('id="'+id+'"[^>]*tabindex="0"[^>]*aria-label='));
+ const rules=css.slice(css.indexOf("/* Thin native scrollbars"));
+ assert.match(rules,/\.chat,\.sessions,\.boardContent/);
+ assert.match(rules,/::-webkit-scrollbar\{width:6px;height:6px\}/);
+ assert.match(rules,/::-webkit-scrollbar-track\{background:transparent\}/);
+ assert.match(rules,/::-webkit-scrollbar-thumb:hover/);
+ assert.match(rules,/:focus-visible/);
+ assert.match(rules,/forced-colors:active/);
+ assert.doesNotMatch(rules,/overflow:\s*hidden|scrollbar-width:\s*none|display:\s*none/);
+});
