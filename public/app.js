@@ -1,3 +1,4 @@
+import { mountProfileName, createUpdateNotice } from "./account-menu.js";
 import { mountUiRefinements, setVoicePrompt, createInlineVideo } from "./ui-refinement.js";
 import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
 import { messageReplyReference, bindReplyGesture } from "./message-reply.js";
@@ -2694,33 +2695,51 @@ refresh()
 
 setTimeout(() => prewarmStt().catch(() => {}), 600);
 
-function renderUpdaterStatus(status = {}) {
+mountProfileName();
+const updateNotice=window.noctanUpdater ? createUpdateNotice({
+  updater:{
+    getStatus:()=>window.noctanUpdater.getStatus(),
+    installNow:()=>window.noctanUpdater.installNow(),
+  },
+  canInstall:async()=>{
+    if(state.running||state.remoteRunning||state.agentSending.size)return false;
+    const sessions=await request("/api/sessions").catch(()=>null);
+    return Array.isArray(sessions)&&!sessions.some(s=>s.liveActive)&&!state.running&&!state.remoteRunning&&!state.agentSending.size;
+  },
+}) : null;
+window.addEventListener("storage",event=>{
+  if(event.key==="noctan.deferredVersion")updateNotice?.deferFromOtherWindow(event.newValue);
+});
+
+function renderUpdaterStatus(status = {},force=false) {
   if ($("appVersion") && status.currentVersion) $("appVersion").textContent = "v" + status.currentVersion;
   const button = $("updateBtn");
   if (!button) return;
   const current = status.status || "idle";
-  button.disabled = current === "checking" || current === "downloading";
-  if (current === "checking") button.textContent = "↻ Verificando...";
-  else if (current === "available" || current === "downloading") button.textContent = "↓ " + (status.message || "Baixando atualização...");
-  else if (current === "downloaded") button.textContent = "↻ Reiniciar para atualizar";
-  else if (current === "error") button.textContent = "⚠ Atualizações";
-  else button.textContent = "↻ Atualizações";
-  button.title = status.message || "Verificar atualizações";
+  button.disabled = current === "checking";
+  const label=$("updateMenuLabel");
+  if(current==="checking") label.textContent="Verificando...";
+  else if(current==="available"||current==="downloading") label.textContent="Atualização disponível";
+  else if(current==="downloaded") label.textContent="Reiniciar para atualizar";
+  else if(current==="error") label.textContent="Atualizações";
+  else label.textContent="Atualizações";
+  button.title = current==="downloaded"?"Nova versão pronta para instalar":"Verificar atualizações";
+  updateNotice?.render(status,{force});
 }
 if (window.noctanUpdater) {
-  window.noctanUpdater.getStatus().then(renderUpdaterStatus).catch(() => {});
-  window.noctanUpdater.onStatus(renderUpdaterStatus);
+  window.noctanUpdater.getStatus().then(status=>renderUpdaterStatus(status)).catch(() => {});
+  window.noctanUpdater.onStatus(status=>renderUpdaterStatus(status));
   $("updateBtn").onclick = async () => {
-    const status = await window.noctanUpdater.getStatus();
-    if (status.status === "downloaded") {
-      await window.noctanUpdater.installNow();
-      return;
-    }
-    renderUpdaterStatus({ status: "checking", message: "Verificando atualização..." });
     try {
-      renderUpdaterStatus(await window.noctanUpdater.checkNow());
-    } catch (error) {
-      renderUpdaterStatus({ status: "error", message: error.message });
+      const status = await window.noctanUpdater.getStatus();
+      if (["available","downloading","downloaded"].includes(status.status)) {
+        renderUpdaterStatus(status,true);
+        return;
+      }
+      renderUpdaterStatus({ status: "checking" });
+      renderUpdaterStatus(await window.noctanUpdater.checkNow(),true);
+    } catch {
+      renderUpdaterStatus({ status: "error" });
     }
   };
 } else if ($("updateBtn")) {

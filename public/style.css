@@ -1703,3 +1703,61 @@ main>header,main.projectBoardOpen:not(.agentsOpen)>header{min-height:54px;paddin
 
 /* Keep the full input usable in a narrow desktop window. */
 @media(max-width:920px){.sidebar{--shell-nav-width:220px}.threadProjectBadge.assigned{max-width:145px}.headerRight #projectFocusSettings{display:none}}
+
+/* A single quiet profile entry keeps credentials/preferences out of navigation. */
+.sidebarbottom.accountFooter{display:block;padding:10px 0 12px;border-top:1px solid #383838}
+.profileMenu{width:100%}
+.profileTrigger{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:7px 10px;border-radius:9px;cursor:pointer;background:transparent;color:#eee;font-size:15px}
+.profileTrigger:hover,.profileMenu[open] .profileTrigger{background:#333}
+.profileAvatar{display:grid;place-items:center;width:29px;height:29px;flex:0 0 29px;border-radius:50%;background:#e6af40;color:#211b10;font-weight:650;font-size:14px}
+.profileDisplayName{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.profileChevron{margin-left:auto;color:#a6a6a6;width:17px!important;flex:0 0 17px!important}
+.profileMenu[open] .profileChevron{transform:rotate(180deg)}
+.profileMenu .profilePopover{overflow:auto;max-height:calc(100vh - 82px);padding:7px}
+.profileIdentity{display:grid;gap:5px;padding:9px 10px 11px}
+.profileIdentity strong{font-size:14px;font-weight:550}
+.profileIdentity small,.profileNameLabel{font-size:11px;color:#aaa;line-height:1.4}
+.profileNameEditor{display:flex;gap:6px}
+.profileNameEditor input{min-width:0;flex:1;border-radius:7px;border:1px solid #484848;background:#202020;color:#eee;padding:7px;font-size:13px}
+.profileNameEditor button{font-size:12px;padding:6px 9px;border-radius:7px;background:#3b3b3b;color:#eee;border:1px solid #4b4b4b}
+.profileMenuGroup{border-top:1px solid #3a3a3a;padding:5px 0}
+.profilePopover .shellNavRow,.profilePopover .sidebarCredits{display:flex;align-items:center;gap:10px;width:100%;min-height:37px;padding:7px 9px;border:none;border-radius:7px;background:transparent;color:#eee;font-size:13px;text-align:left}
+.profilePopover .shellNavRow:hover,.profilePopover .sidebarCredits:hover{background:#393939}
+.profilePopover .sidebarCredits strong{margin-left:auto;font-size:10px;white-space:nowrap}
+.profilePopover .connection{padding:6px 9px 0;color:#aaa}
+.profilePopover #workspaceLabel{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:0 8px}
+.profilePopover .workspaceStatusRow{padding:4px 4px 3px}
+.profileVersion{display:flex;justify-content:space-between;color:#999;font-size:11px;border-top:1px solid #3b3b3b;padding:9px 10px 5px}
+.updateNotice{position:fixed;bottom:68px;left:16px;width:min(350px,calc(100vw - 32px));z-index:155;padding:15px;border:1px solid #464646;border-radius:13px;background:#292929f5;box-shadow:0 12px 36px #0008;color:#eee;backdrop-filter:blur(12px)}
+.updateNotice[hidden]{display:none!important}
+.updateNoticeHead{display:flex;align-items:center;gap:11px}
+.updateNoticeHead img{width:31px;height:31px;border-radius:8px}
+.updateNoticeHead strong{font-size:15px}
+#updateNoticeVersion{font-size:12px;color:#bbb;margin-top:3px}
+#updateNoticeStatus{font-size:12px;line-height:1.45;color:#c5c5c5;margin:12px 0 14px}
+.updateNoticeActions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.updateNoticeActions button{padding:8px 12px;border-radius:8px;font-size:13px}
+.updateNoticeActions button:disabled{opacity:.5;cursor:not-allowed}
+
+/* Thin native scrollbars: preserve wheel, touch, drag and keyboard scrolling. */
+:is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){
+  scrollbar-width:thin;scrollbar-color:#535353 transparent;
+}
+:is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea):hover,
+:is(.chat,.sessions,.boardContent,.agentTranscript,.agentsList,.projectsPage,.profilePopover):focus-within{
+  scrollbar-color:#777 transparent;
+}
+@supports selector(::-webkit-scrollbar){
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){scrollbar-width:auto;scrollbar-color:auto}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar{width:6px;height:6px}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-track{background:transparent}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb{background:#535353;border-radius:6px}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb:hover,
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea):focus-within::-webkit-scrollbar-thumb{background:#777}
+}
+/* A focusable scroll region preserves PageUp/PageDown without affecting composer. */
+:is(#chat,#sessions,#projectBoardContent):focus-visible{outline:1px solid #777;outline-offset:-2px}
+@media (forced-colors:active){
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){scrollbar-width:auto;scrollbar-color:auto}
+  :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb{background:ButtonText}
+}

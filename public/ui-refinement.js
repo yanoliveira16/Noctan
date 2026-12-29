@@ -32,12 +32,22 @@ export function mountUiRefinements(doc=document) {
   const anchor=(panel,button)=>{
     if(!panel||!button)return;
     const rect=button.getBoundingClientRect(),width=Math.min(272,innerWidth-24);
+    if(panel===menu&&panel.classList.contains("profilePopover")){
+      panel.style.left=Math.max(12,Math.min(rect.left,innerWidth-width-12))+"px";
+      panel.style.top=Math.max(12,rect.top-panel.offsetHeight-8)+"px";
+      return;
+    }
     const right=rect.right+8;
     panel.style.left=Math.max(12,right+width<=innerWidth?right:Math.min(innerWidth-width-12,rect.left+16))+"px";
     panel.style.top=Math.max(40,Math.min(rect.top,innerHeight-panel.offsetHeight-12))+"px";
   };
-  more?.addEventListener("toggle",()=>{if(more.open){if(!wrap.hidden)search.click();anchor(menu,more.querySelector("summary"));}});
-  menu?.addEventListener("click",event=>{if(event.target.closest("button"))more.open=false;});
+  more?.addEventListener("toggle",()=>{
+    more.querySelector("summary")?.setAttribute("aria-expanded",String(more.open));
+    if(more.open){if(!wrap.hidden)search.click();anchor(menu,more.querySelector("summary"));}
+  });
+  menu?.addEventListener("click",event=>{
+    if(event.target.closest("button")&&!event.target.closest(".profileNameEditor"))more.open=false;
+  });
   search?.addEventListener("click",()=>queueMicrotask(()=>{if(!wrap.hidden){if(more)more.open=false;anchor(wrap,search);}}));
   doc.addEventListener("pointerdown",event=>{
     if(more?.open&&!more.contains(event.target))more.open=false;

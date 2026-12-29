@@ -100,8 +100,8 @@ try{
  await prompt.fill("");assert.ok(await h()<=short+2);
  const navHeight=await page.locator(".shellNav").evaluate(e=>e.getBoundingClientRect().height);
  await page.locator("#shellMore summary").click();
- const geometry=await page.evaluate(()=>({menu:document.querySelector(".shellSidePopover").getBoundingClientRect().left,side:document.querySelector(".sidebar").getBoundingClientRect().right,height:document.querySelector(".shellNav").getBoundingClientRect().height}));
- assert.ok(geometry.menu>=geometry.side);assert.equal(geometry.height,navHeight);
+ const geometry=await page.evaluate(()=>({menu:document.querySelector(".shellSidePopover").getBoundingClientRect().bottom,trigger:document.querySelector("#profileTrigger").getBoundingClientRect().top,height:document.querySelector(".shellNav").getBoundingClientRect().height}));
+ assert.ok(geometry.menu<=geometry.trigger);assert.equal(geometry.height,navHeight);
  await page.keyboard.press("Escape");
  await page.locator("#shellSearchBtn").click();
  assert.ok(await page.locator("#shellSearchWrap").evaluate(e=>e.getBoundingClientRect().left>=document.querySelector(".sidebar").getBoundingClientRect().right));

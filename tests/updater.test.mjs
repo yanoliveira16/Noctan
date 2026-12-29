@@ -16,7 +16,7 @@ test('packaged app has GitHub auto updater configured', () => {
   assert.equal(pkg.build.publish?.[0]?.owner, 'yanoliveira16');
   assert.equal(pkg.build.publish?.[0]?.repo, 'Noctan');
   assert.match(desktop, /autoUpdater\.autoDownload = true/);
-  assert.match(desktop, /autoUpdater\.autoInstallOnAppQuit = true/);
+  assert.match(desktop, /autoUpdater\.autoInstallOnAppQuit = false/);
   assert.match(desktop, /checkForUpdates\(\)/);
   assert.match(desktop, /quitAndInstall\(true, true\)/); // silencioso: sem abrir o assistente do NSIS
   assert.match(desktop, /isQuitting = true;\s*setImmediate\(\(\) => autoUpdater\.quitAndInstall/); // a bandeja não segura o app no Mac

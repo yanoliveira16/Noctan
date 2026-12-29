@@ -23,22 +23,42 @@
           <button id="projectBtn" class="projectNavButton shellNavRow" type="button" title="Projetos" aria-label="Projetos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projetos</span></button>
           <button id="projectLibraryBtn" class="shellNavRow" type="button" title="Anexos do projeto selecionado" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4ZM10 4h4v16h-4ZM16 5l4-1 3 15-4 1Z"/></svg><span>Sua biblioteca</span></button>
           <button class="shellNavRow" type="button" title="Agendamentos ainda não disponíveis neste app" disabled aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2"/></svg><span>Agendados</span></button>
-          <button id="connectorsBtn" class="shellNavRow" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 3 3m3-3-6 6m9 0 3 3M4 20l4-4m-2-2 4 4 9-9a3 3 0 0 0-4-4Z"/></svg><span class="connectorNavLabel">Plugins</span></button>
-          <details id="shellMore" class="shellMore"><summary class="shellNavRow" aria-label="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m6 0h1m6 0h1"/></svg><span>Mais</span><span class="shellFlyoutArrow" aria-hidden="true">›</span></summary><div class="shellSidePopover">
-            <button id="connectBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v5m8-5v5M6 7h12v5a6 6 0 0 1-12 0ZM12 18v4"/></svg><span>Conectar tudo</span></button>
-            <button id="settingsBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Personalização</span></button>
-            <button id="updateBtn" class="shellNavRow shellSubRow" type="button" title="Verificar atualizações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2m0 5v-5h5"/></svg><span>Atualizações</span></button>
-          </div></details>
         </nav>
         <div id="shellProjectSection" class="section shellProjectSection">Projetos</div>
-        <div id="sessions" class="sessions"></div>
-        <div class="sidebarbottom">
-          <button id="sidebarCredits" class="sidebarCredits" type="button" title="Abrir créditos oficiais da Anthropic">
-            <span class="creditsIcon">&#9684;</span><span>Créditos</span><strong id="creditBalance">Ver na Anthropic</strong>
-          </button>
-          <div id="connection" class="connection">&bull; Verificando API...</div>
-          <div class="workspaceStatusRow"><button id="pcControllerBtn" class="ghost pcControllerButton" title="Gerenciar PC Controller"><span>PC-Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button><button id="discoverBtn" class="ghost">↻ Recursos</button></div>
-          <span id="workspaceLabel">Escolha qualquer workspace para começar</span>
+        <div id="sessions" class="sessions" tabindex="0" role="region" aria-label="Conversas e projetos"></div>
+        <div class="sidebarbottom accountFooter">
+          <details id="shellMore" class="shellMore profileMenu">
+            <summary id="profileTrigger" class="shellNavRow profileTrigger" aria-label="Perfil e configurações" aria-expanded="false" aria-controls="profilePopover">
+              <span class="profileAvatar" id="profileAvatar" aria-hidden="true">Y</span>
+              <span id="profileDisplayName" class="profileDisplayName">Yan</span>
+              <svg class="profileChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div id="profilePopover" class="shellSidePopover profilePopover" aria-label="Perfil e configurações">
+              <div class="profileIdentity"><strong>Seu perfil local</strong><small>Nome de exibição no Noctan, separado das contas de IA.</small>
+                <label class="profileNameLabel" for="profileNameField">Nome de exibição</label>
+                <div class="profileNameEditor"><input id="profileNameField" type="text" maxlength="48" autocomplete="off"><button id="profileNameSave" type="button">Salvar</button></div>
+              </div>
+              <div class="profileMenuGroup" aria-label="Preferências">
+
+                <button id="settingsBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Configurações</span></button>
+                <button id="updateBtn" class="shellNavRow shellSubRow" type="button" title="Verificar atualizações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2m0 5v-5h5"/></svg><span id="updateMenuLabel">Atualizações</span></button>
+
+              </div>
+              <div class="profileMenuGroup" aria-label="Contas, integrações e créditos">
+                <button id="connectBtn" class="shellNavRow shellSubRow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v5m8-5v5M6 7h12v5a6 6 0 0 1-12 0ZM12 18v4"/></svg><span>Conectar tudo</span></button>
+                <button id="connectorsBtn" class="shellNavRow" type="button" title="Conectores e plugins" aria-label="Conectores e plugins" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 3 3m3-3-6 6m9 0 3 3M4 20l4-4m-2-2 4 4 9-9a3 3 0 0 0-4-4Z"/></svg><span class="connectorNavLabel">Plugins</span></button>
+                <button id="sidebarCredits" class="sidebarCredits" type="button" title="Abrir créditos oficiais da Anthropic">
+                  <span class="creditsIcon">&#9684;</span><span>Créditos e uso</span><strong id="creditBalance">Ver na Anthropic</strong>
+                </button>
+
+                <div id="connection" class="connection">&bull; Verificando API...</div>
+                <div class="workspaceStatusRow profileStatusRow"><button id="pcControllerBtn" class="ghost pcControllerButton" title="Gerenciar PC Controller"><span>PC-Controller</span><i id="pcControllerDot" aria-hidden="true"><img src="/noctan-mark.png" alt="" /></i></button><button id="discoverBtn" class="ghost">↻ Recursos</button></div>
+                <span id="workspaceLabel">Escolha qualquer workspace para começar</span>
+
+              </div>
+              <div class="profileVersion"><span>Noctan</span><span id="appVersion" class="appVersion" title="Versão do Noctan"></span></div>
+            </div>
+          </details>
         </div>
       </aside>
       <div id="shellSidebarResize" class="shellResize sidebarResize" role="separator" aria-label="Redimensionar navegação" aria-orientation="vertical" tabindex="0"></div>
@@ -94,7 +114,7 @@
           <div id="projectBoardSearchRow" class="boardSearchRow"><div class="boardSearchInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4.5 10.5L20 20"/></svg><input id="projectBoardSearch" class="search" placeholder="Pesquisar threads" aria-label="Pesquisar threads" /></div><button id="projectBoardFilter" class="shellIconButton" type="button" title="Filtrar tarefas ativas e pendentes" aria-label="Filtrar tarefas ativas e pendentes" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg></button></div>
           <div id="projectBoardError" class="boardNotice" role="status"></div>
           <small id="projectBoardLimit" class="boardLimit" role="status" hidden></small>
-          <div id="projectBoardContent" class="boardContent"></div>
+          <div id="projectBoardContent" class="boardContent" tabindex="0" role="region" aria-label="Threads e artefatos do projeto"></div>
           <div id="projectBoardActions" class="boardActions"><small id="projectBoardModel"></small><label><input id="projectBoardResume" type="checkbox" /> Retomar tarefas autorizadas se o aplicativo parar (não por limite de provedor)</label><button id="projectBoardLaunch" type="button" class="primary" disabled>Disparar lote (0)</button></div>
         </aside>
         <section id="projectsPage" class="projectsPage" aria-label="Projetos" hidden>
@@ -106,7 +126,7 @@
             <div id="projectContent"></div>
           </div>
         </section>
-        <div id="chat" class="chat">
+        <div id="chat" class="chat" tabindex="0" role="region" aria-label="Mensagens da conversa">
           <div class="welcome">
             <div class="biglogo"><img src="/noctan-mark.png" alt="" /></div>
             <h2>Seu trabalho continua aqui.</h2>
@@ -170,7 +190,6 @@
 
               <button id="usageDot" class="usageDot" hidden aria-hidden="true" tabindex="-1"></button><button id="cancel" class="ghost" hidden>Parar</button
               >
-              <span id="appVersion" class="appVersion" title="Versão do Noctan"></span>
             </div>
           </div>
           <section id="modelPopover" class="compactPopover modelPopover" hidden>
@@ -485,6 +504,11 @@
         </form>
       </section>
     </div>
+    <aside id="updateNotice" class="updateNotice" hidden aria-labelledby="updateNoticeTitle">
+      <div class="updateNoticeHead"><img src="/noctan-mark.png" alt="" /><div><strong id="updateNoticeTitle">Nova versão disponível</strong><div id="updateNoticeVersion"></div></div></div>
+      <p id="updateNoticeStatus" role="status" aria-live="polite"></p>
+      <div class="updateNoticeActions"><button id="updateNoticeLater" type="button" class="ghost">Mais tarde</button><button id="updateNoticeInstall" type="button" class="primary" disabled>Atualizar agora</button></div>
+    </aside>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/connectors.js"></script>
   </body>
