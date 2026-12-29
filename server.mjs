@@ -1,7 +1,7 @@
 import http from "node:http";
 import { QUICK_REPLY_GUIDANCE, createTextPreview, createClaudeTextPreview } from "./response-preview.mjs";
-import { readFile, writeFile, copyFile, mkdir, readdir, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { readFile, writeFile, copyFile, mkdir, readdir, stat, lstat } from "node:fs/promises";
+import { existsSync, createReadStream } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { homedir, platform } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -393,7 +393,7 @@ async function saveAttachments(items) {
     if (bytes.length > 20_000_000) throw Error("Anexo maior que 20 MB.");
     const mime = String(match[1] || "application/octet-stream").toLowerCase();
     const mimeExt = {
-      "image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif",
+      "image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif","video/mp4":"mp4","video/webm":"webm",
       "application/pdf":"pdf","text/plain":"txt","text/markdown":"md","application/json":"json",
       "text/csv":"csv","application/zip":"zip",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document":"docx",
@@ -1728,6 +1728,7 @@ async function staticFile(res, path) {
     "/projects.js": "projects.js",
     "/project-import.js": "project-import.js",
     "/message-reply.js": "message-reply.js",
+    "/ui-refinement.js": "ui-refinement.js",
     "/style.css": "style.css",
     "/noctan-mark.png": "noctan-mark.png",
   };
@@ -1744,7 +1745,7 @@ async function staticFile(res, path) {
     "content-type": ext.startsWith("text/") ? ext + "; charset=utf-8" : ext,
     "cache-control": "no-store",
     "content-security-policy":
-      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws://127.0.0.1:" + PORT + " ws://localhost:" + PORT + "; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws://127.0.0.1:" + PORT + " ws://localhost:" + PORT + "; img-src 'self' data:; media-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     "x-content-type-options": "nosniff",
   });
   res.end(await readFile(file));
@@ -1970,16 +1971,36 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, { error: "Origem não autorizada" });
     if (
       req.method === "GET" &&
-      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/message-reply.js", "/style.css", "/noctan-mark.png"].includes(path)
+      ["/", "/app.js", "/connectors.js", "/projects.js", "/project-import.js", "/message-reply.js", "/ui-refinement.js", "/style.css", "/noctan-mark.png"].includes(path)
     )
       return await staticFile(res, path);
     if (req.method === "GET" && path.startsWith("/api/attachments/")) {
       const name = decodeURIComponent(path.slice("/api/attachments/".length));
-      if (!/^[A-Za-z0-9._-]+$/.test(name)) return json(res, 400, { error: "Anexo inválido" });
+      if (!/^[A-Za-z0-9._-]+$/.test(name)||name==="."||name==="..") return json(res, 400, { error: "Anexo inválido" });
       const file = join(ATTACHMENTS, name);
       if (!existsSync(file)) return json(res, 404, { error: "Anexo não encontrado" });
       const ext = name.toLowerCase().split(".").pop();
-      const type = ({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",pdf:"application/pdf",txt:"text/plain; charset=utf-8",md:"text/markdown; charset=utf-8",json:"application/json; charset=utf-8",csv:"text/csv; charset=utf-8",zip:"application/zip",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"})[ext] || "application/octet-stream";
+      const type = ({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp4:"video/mp4",webm:"video/webm",pdf:"application/pdf",txt:"text/plain; charset=utf-8",md:"text/markdown; charset=utf-8",json:"application/json; charset=utf-8",csv:"text/csv; charset=utf-8",zip:"application/zip",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"})[ext] || "application/octet-stream";
+      if(type==="video/mp4"||type==="video/webm"){
+        const info=await lstat(file).catch(()=>null);
+        if(!info?.isFile())return json(res,404,{error:"Vídeo não encontrado"});
+        const {size}=info;
+        const headers={"content-type":type,"accept-ranges":"bytes","cache-control":"private, max-age=31536000, immutable","x-content-type-options":"nosniff"};
+        const range=typeof req.headers.range==="string"?req.headers.range:null;
+        let start=0,end=size-1,status=200;
+        if(range){
+          const match=/^bytes=(\d*)-(\d*)$/.exec(range);
+          if(!match||(!match[1]&&!match[2])){res.writeHead(416,{...headers,"content-range":"bytes */"+size});return res.end();}
+          if(!match[1])start=Math.max(0,size-Number(match[2]));
+          else{start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}
+          if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>end||start>=size){res.writeHead(416,{...headers,"content-range":"bytes */"+size});return res.end();}
+          status=206;headers["content-range"]="bytes "+start+"-"+end+"/"+size;
+        }
+        headers["content-length"]=Math.max(0,end-start+1);
+        res.writeHead(status,headers);
+        if(!size)return res.end();
+        const stream=createReadStream(file,{start,end});stream.on("error",()=>res.destroy());res.on("close",()=>stream.destroy());stream.pipe(res);return;
+      }
       res.writeHead(200, { "content-type": type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
       return res.end(await readFile(file));
     }

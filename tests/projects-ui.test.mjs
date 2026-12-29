@@ -275,3 +275,18 @@ test("loadSession real disables sending after failed load; retry adopts authorit
   assert.equal(state.loadingSession,false);assert.equal($("send").disabled,false);assert.equal($("prompt").disabled,false);
   assert.deepEqual(restored,["S"]);assert.deepEqual(requests,["/api/sessions/S","/api/sessions/S"]);
 });
+
+test("project custom appearance is scoped by project and falls back to the default glyph",async()=>{
+ const f=fixture();await f.view.openDirectory();f.select("a","pg");
+ assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"◇");
+ f.$("projectCustomizeBtn").onclick();
+ f.$("projectField_icon").value="🎮";f.$("projectField_color").value="blue";
+ await f.$("projectEditorForm").onsubmit({preventDefault(){}});
+ assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"🎮");
+ f.select("b","pi");assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"◇");
+ assert.equal(f.view.find("pi").icon,undefined);
+ f.select("a","pg");assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"🎮");
+ f.$("projectCustomizeBtn").onclick();f.$("projectField_icon").value="";f.$("projectField_color").value="";
+ await f.$("projectEditorForm").onsubmit({preventDefault(){}});
+ assert.equal(f.$("threadProjectBadge").attributes["data-project-icon"],"◇");
+});

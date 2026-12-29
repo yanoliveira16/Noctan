@@ -228,3 +228,17 @@ test("archive does not write or delete session records; run preflight uses a fre
   assert.match(server,/historyForRebuild = !s.claudeSessionId \? currentMembershipHistory/);
   assert.match(server,/await requireHandoffWorkspace\(project\)/);
 });
+
+test("icon and color survive real project-store reload without crossing projects or changing provider identity",async()=>{
+  const disk=memoryDisk(),store=makeStore(disk);
+  const a=await store.create({name:"Primal",context:"private A",icon:"⚡",color:"pink"});
+  const b=await store.create({name:"Noctan",context:"private B"});
+  const key=providerProjectKey(a,{projectAssignedAt:stamp},"/project");
+  const changed=await store.update(a.id,{icon:"🎮",color:"blue"});
+  const reloaded=makeStore(disk);
+  const fresh=await reloaded.get(a.id),other=await reloaded.get(b.id);
+  assert.equal(fresh.icon,"🎮");assert.equal(fresh.color,"blue");assert.equal(fresh.context,"private A");
+  assert.equal(other.icon,undefined);assert.equal(other.color,undefined);assert.equal(other.context,"private B");
+  assert.equal(providerProjectKey(changed,{projectAssignedAt:stamp},"/project"),key);
+  assert.deepEqual(await reloaded.update(a.id,{icon:"",color:""}).then(p=>[p.icon,p.color]),["",""]);
+});

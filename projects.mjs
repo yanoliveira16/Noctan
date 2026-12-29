@@ -32,6 +32,16 @@ export async function projectFields(input, previous = null, { directory = async 
   const limits = { name:120, description:2000, instructions:10000, context:24000, workspace:2048 };
   for (const [key,max] of Object.entries(limits)) if (own(input,key)) result[key] = field(input[key], max, key);
   if (!result.name) invalid("Informe o nome do projeto.");
+  // Presentation metadata only: never contributes to project instructions or authorization.
+  if (own(input,"icon")) {
+    const icon = field(input.icon,16,"ícone");
+    if (/[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(icon)) invalid("Use um símbolo ou emoji para o ícone.");
+    result.icon = icon;
+  }
+  if (own(input,"color")) {
+    if (!["","gold","blue","green","pink","purple","orange","gray"].includes(input.color)) invalid("Cor inválida.");
+    result.color = input.color;
+  }
   for (const key of ["shareThreadContext","archived"]) if (own(input,key)) {
     if (typeof input[key] !== "boolean") invalid("Campo inválido: " + key);
     result[key] = input[key];
