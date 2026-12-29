@@ -43,9 +43,11 @@ test("navigation preserves original control IDs inside profile popover and no un
  const nav=html.slice(html.indexOf('<nav class="sideNav'),html.indexOf("</nav>"));
  const profile=html.slice(html.indexOf('id="profilePopover"'),html.indexOf('</details>',html.indexOf('id="profilePopover"')));
  for(const id of ["new","shellSearchBtn","projectBtn","projectLibraryBtn"])assert.match(nav,new RegExp('id="'+id+'"'));
- for(const id of ["settingsBtn","updateBtn","connectBtn","connectorsBtn","sidebarCredits","pcControllerBtn","discoverBtn","connection","workspaceLabel","appVersion"]){
+ for(const id of ["settingsBtn","updateBtn","connectBtn","connectorsBtn","sidebarCredits","discoverBtn","connection","workspaceLabel","appVersion"]){
    assert.doesNotMatch(nav,new RegExp('id="'+id+'"'));assert.match(profile,new RegExp('id="'+id+'"'));
  }
+ assert.match(html,/class="pcControllerFooter"><button id="pcControllerBtn"/);
+ assert.doesNotMatch(profile,/id="pcControllerBtn"/);
  assert.match(profile,/Ver na Anthropic/);assert.doesNotMatch(profile,/Plano Pro|5 horas|US\$ 200/);
  const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");assert.match(css,/profileMenu.*profilePopover/);
 });

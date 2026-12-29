@@ -19,7 +19,7 @@ localStorage.setItem("noctan.pinnedProjects",JSON.stringify(projects.map(p=>p.id
 const model={provider:"openai",model:"modelo-de-teste",effort:"low"};
 const minuteAgo=m=>new Date(Date.now()-m*60000).toISOString(),now=minuteAgo(0);
 const threads=[
- {id:"coord",title:"Coordenador",role:"coordinator",status:"idle",updatedAt:now},
+ {id:"project-coordinator-pg",title:"Coordenador",role:"coordinator",status:"idle",updatedAt:now},
  {id:"w1",title:"Revisar sincronização em rede",role:"worker",status:"waiting",queued:true,pendingPrompt:"Revisar a sincronização sem publicar servidor.",updatedAt:minuteAgo(8)},
  {id:"w2",title:"Corrigir construção do celeiro",role:"worker",status:"running",active:true,updatedAt:minuteAgo(6)},
  {id:"w3",title:"Otimização Ultra e medição real",role:"worker",status:"running",active:true,updatedAt:minuteAgo(21)},
@@ -28,7 +28,7 @@ const threads=[
  {id:"w6",title:"Auditoria da campanha",role:"worker",status:"completed",runStatus:"completed",updatedAt:minuteAgo(42)},
  {id:"w7",title:"Conferir menu de partida",role:"worker",status:"completed",runStatus:"completed",updatedAt:minuteAgo(38)}];
 const sessions=[...threads.map(t=>({...t,projectId:"pg",projectRole:t.role,liveActive:t.active})),{id:"normal",title:"Conversa de exemplo",projectId:null}];
-const board={projectId:"pg",coordinatorId:"coord",threads,model,limit:{blocked:0,resetAt:null},pullRequests:[
+const board={projectId:"pg",coordinatorId:"project-coordinator-pg",threads,model,limit:{blocked:0,resetAt:null},pullRequests:[
  {number:"42",url:"https://github.com/exemplo/primal-gods/pull/42",sessionId:"w2",state:"MERGED",checkedAt:now,isDraft:false},
  {number:"43",url:"https://github.com/exemplo/primal-gods/pull/43",sessionId:"w2",state:"MERGED",checkedAt:now,isDraft:false},
  {number:"44",url:"https://github.com/exemplo/primal-gods/pull/44",sessionId:"w3",state:"OPEN",checkedAt:now,isDraft:false},
@@ -37,15 +37,15 @@ const board={projectId:"pg",coordinatorId:"coord",threads,model,limit:{blocked:0
  {name:"visao-exemplo.png",url:"/api/attachments/visao-exemplo.png",sessionId:"w2"},
  {name:"analise-exemplo.png",url:"/api/attachments/analise-exemplo.png",sessionId:"w3"},
  {name:"relatorio-exemplo.pdf",url:"/api/attachments/relatorio-exemplo.pdf",sessionId:"w5"},
- ...Array.from({length:20},(_,i)=>({name:"preview-"+i+".png",url:"/api/attachments/preview-"+i+".png",sessionId:"coord"})),{name:"sample.webm",url:"/api/attachments/sample.webm",sessionId:"coord"}]};
+ ...Array.from({length:20},(_,i)=>({name:"preview-"+i+".png",url:"/api/attachments/preview-"+i+".png",sessionId:"project-coordinator-pg"})),{name:"sample.webm",url:"/api/attachments/sample.webm",sessionId:"project-coordinator-pg"}]};
 const normalMode=new URL(location.href).searchParams.get("normal")==="1";
 const calls=[];window.__previewCalls=calls;
-let current=normalMode?"normal":"coord";
+let current=normalMode?"normal":"project-coordinator-pg";
 const request=async(url,options={})=>{const body=options.body?JSON.parse(options.body):null;calls.push({url,body});
  if(url.endsWith("/pg")&&options.method==="PATCH"){Object.assign(project,body);localStorage.setItem("mock-appearance",JSON.stringify({name:project.name,icon:project.icon,color:project.color}));return project;}
  if(url==="/api/projects")return projects;
  if(url.endsWith("/board"))return board;
- if(url.endsWith("/coordinator"))return {projectId:"pg",sessionId:"coord"};
+ if(url.endsWith("/coordinator"))return {projectId:"pg",sessionId:"project-coordinator-pg"};
  if(url.endsWith("/dispatch"))return {accepted:body.ids,projectId:"pg",model};
  if(url.endsWith("/pg"))return project;
  throw Error("Rota fora do mock");

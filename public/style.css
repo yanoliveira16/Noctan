@@ -1792,3 +1792,71 @@ main.shellNavClosed #projectBoardNavToggle:not([hidden]){display:grid;place-item
 #projectBoardNavToggle svg{width:18px;height:18px;flex:0 0 18px}
 .workspaceLoadState{margin:0 8px 6px;color:#aaa;font-size:12px;display:grid;gap:6px}
 .workspaceLoadState button{font-size:12px;padding:5px 8px;width:fit-content}
+
+/* Project-first navigation: one quiet row, tasks belong to the right panel. */
+.projectSidebarHead.projectHomeRow{min-height:39px;padding:3px 7px;gap:4px}
+.projectHomeRow .projectGroupName{width:auto;flex:1;gap:10px;padding:5px 2px}
+.projectHomeRow .projectGroupPin{opacity:0}
+.projectHomeRow:hover .projectGroupPin,.projectHomeRow:focus-within .projectGroupPin,.projectHomeRow .projectGroupPin[aria-pressed="true"]{opacity:1}
+.boardStatus.limited{color:#d5aa66;border-color:#d5aa66}
+.boardStatus.review{color:#c98477;border-color:#c98477}
+.boardThreadRole{font-size:10px;color:#9a9a9a;white-space:nowrap}
+.boardThreadCopy small{font-size:12px;line-height:1.3}
+.boardThreadRole:empty{display:none}
+.boardGroupHead{min-height:31px}
+
+/* Neutral project shell with one color accent only on the custom project mark. */
+:root{--shell-bg:#181818;--shell-panel:#181818;--shell-raised:#252525;--shell-hover:#292929;--shell-border:#333;--shell-muted:#a7a7a7;--shell-text:#e8e8e8}
+body,body::before,.layout,main,.sidebar,.projectBoard,.boardHeader,.boardContent,.chat,.composer,main.projectBoardOpen:not(.agentsOpen)>header,main.projectBoardOpen:not(.agentsOpen)>.chat,main.projectBoardOpen:not(.agentsOpen)>.composer{background:var(--shell-bg)}
+.sidebar{border-right:1px solid var(--shell-border)}
+.sidebarResize,.boardResize{border-color:var(--shell-border)}
+.projectBoard,.boardHeader,.boardSearchRow,.accountFooter,.boardGroup,.boardArtifacts{border-color:var(--shell-border)}
+.projectSidebarHead.selected,.projectSidebarHead.selected:hover,.boardThread.selected,.boardTabs button.selected{background:var(--shell-raised);border-color:var(--shell-border)}
+.projectSidebarHead:hover,.boardThreadLink:hover,.boardTabs button:hover,.shellNav .shellNavRow:hover{background:var(--shell-hover)}
+.projectHomeRow .projectGroupName,.boardThreadCopy strong,.threadProjectBadge.assigned,main.projectBoardOpen:not(.agentsOpen) .threadProjectBadge.assigned{color:var(--shell-text)}
+.boardCount{background:#303030;color:#dedede}
+.boardCoordinator{background:#202020;border-color:var(--shell-border)}
+.boardCoordinator .boardCoordinatorMark{background:#2b2b2b;color:#ccc}
+.boardContextCard,.projectDetailCard,.projectCard{background:#202020;border-color:var(--shell-border)}
+.threadsProjectBadge,.threadProjectBadge.assigned:before{background:#292929}
+.threadProjectBadge.assigned:before{color:var(--project-tone,#bdbdbd);width:25px;height:25px;flex:0 0 25px;font-size:17px;border-radius:6px}
+main.projectBoardOpen:not(.agentsOpen) .titleRow h1:before{content:none}
+main.projectBoardOpen:not(.agentsOpen) .message.user,.message.user{background:#303030;border-color:#393939;color:#eee}
+.promptShell{background:#262626;border-color:#3c3c3c}
+.promptShell .sendInside{background:#d1d1d1;color:#1b1b1b;border-color:#d1d1d1}
+.shellLineGlyph,.shellNav .shellNavRow svg,.boardTabs svg,.boardHeaderActions svg,.profilePopover .shellNavRow svg{width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.projectGroupPin[aria-pressed="true"]{color:#ccc}
+.projectGroupPin[aria-pressed="true"] .shellLineGlyph{fill:#757575}
+#projectBoardToggle:after{content:none}
+#projectBoardToggle:not([hidden]){display:grid;place-items:center;width:30px;height:30px;min-width:30px;padding:4px;border:0;background:transparent;color:#bbb}
+.boardGroupCount,.boardGroupChevron{color:var(--shell-muted)}
+.boardStatus{width:12px;height:12px;flex:0 0 12px;border-width:1.5px}
+.boardStatus.waiting{border-color:#c6ae7e}
+.boardStatus.limited{border-color:#c6ae7e}
+.boardStatus.review{border-color:#c98477}
+.boardArtifact{flex-basis:150px;background:#222;border-color:var(--shell-border)}
+.boardArtifactPreview{height:76px;background:#282828}
+.boardArtifactCopy strong,.boardArtifactCopy small{font-size:11px}
+.boardThreadRole{font-size:10px;color:#a0a0a0}
+.pcControllerFooter{display:flex;padding:0 4px 3px}
+.pcControllerFooter #pcControllerBtn{display:flex;align-items:center;justify-content:flex-start;gap:7px;width:100%;padding:4px 8px;border:0;background:transparent;color:#aaa;font-size:11px;min-height:24px;border-radius:6px}
+.pcControllerFooter #pcControllerBtn:hover{background:var(--shell-hover)}
+.pcControllerFooter #pcControllerDot{width:6px;min-width:6px;height:6px;flex:0 0 6px;background:#747474}
+.pcControllerFooter #pcControllerDot.connected{background:#69ba94}
+.pcControllerFooter #pcControllerDot.error{background:#777}
+.pcControllerFooter #pcControllerDot.connecting{background:transparent;width:13px;height:13px;min-width:13px;flex:0 0 13px}
+.pcControllerFooter #pcControllerDot.connecting img{width:13px;height:13px}
+.projectTaskEditor{display:grid;gap:8px;padding:11px;margin:8px;border:1px solid var(--shell-border);border-radius:8px;background:#202020}
+.projectTaskEditor[hidden]{display:none!important}
+.projectTaskEditor strong{font-size:14px}
+.projectTaskEditor small,.projectTaskEditor label{font-size:12px;color:#b5b5b5}
+.projectTaskEditor label{display:grid;gap:4px}
+.projectTaskEditor input,.projectTaskEditor textarea{color:#e6e6e6;background:#181818;border:1px solid #434343;border-radius:6px;padding:7px;min-width:0;width:100%;font-size:13px}
+.projectTaskEditor textarea{resize:vertical;max-height:25vh}
+.projectTaskEditorActions{display:flex;gap:7px;justify-content:flex-end}
+.projectTaskEditorActions button{padding:6px 11px;font-size:12px}
+#projectTaskError{font-size:12px;color:#e0a4a0}
+main>header,.projectsPage{background:var(--shell-bg)}
+.projectFolderStatus{background:var(--shell-raised);border-color:var(--shell-border);color:#bbb}
+.projectFolderStatus.connected{background:var(--shell-raised);border-color:var(--shell-border);color:#90c2a8}
+.projectTaskEditor .primary,.boardActions .primary,.projectHero .primary{background:#d1d1d1;color:#1b1b1b;border-color:#d1d1d1}

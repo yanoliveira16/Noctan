@@ -1,7 +1,7 @@
 import { createVoiceFeedback, bindVoiceButton } from "./voice-earcon.js";
 import { mountProfileName, createUpdateNotice } from "./account-menu.js";
 import { mountUiRefinements, setVoicePrompt, createInlineVideo } from "./ui-refinement.js";
-import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields } from "./projects.js";
+import { createProjectsView, draftKeyForProject, projectIdFromSession, projectRunFields, projectCoordinatorId } from "./projects.js";
 import { messageReplyReference, bindReplyGesture } from "./message-reply.js";
 const $ = (id) => document.getElementById(id);
 let state = {
@@ -546,6 +546,7 @@ function updateTunnelUI() {
     ? `PC Controller conectado  -  ${pc.localToolCount || 0} ferramentas${needTunnel ? " · ChatGPT ok" : ""}`
     : busy ? "PC Controller conectando..."
       : `Fora do ar: ${down || "PC Controller"}. ${pc.lastError || pc.localLastError || pc.message || pc.localMessage || ""} Clique para reconectar.`.trim();
+  $("pcControllerBtn").setAttribute("aria-label",connected?"PC Controller: conectado":busy?"PC Controller: conectando":"PC Controller: desconectado, clique para reconectar");
 }
 let pcReconnectInProgress = false;
 async function refreshPcControllerHealth() {
@@ -924,6 +925,11 @@ async function loadSession(id) {
   }
   if (state.current !== id || viewEpoch !== epoch || state.running) return;
   state.currentProjectId = projectIdFromSession(s);
+  // A just-created persistent coordinator may not yet be in the summary poll.
+  // Keep the server's authoritative session identity/role in the render state.
+  const localSessionIndex=state.sessions.findIndex(item=>item.id===s.id);
+  if(localSessionIndex>=0)state.sessions[localSessionIndex]={...state.sessions[localSessionIndex],...s};
+  else state.sessions.push(s);
   if(state.replyTo&&state.replyTo.projectId!==state.currentProjectId){state.replyTo=null;showReplyDraft();}
   state.loadingSession = false; $("send").disabled = false; $("prompt").disabled = false;
   $("prompt").placeholder = "Peça sua tarefa ao Noctan... (Enter envia · Shift+Enter nova linha)";
@@ -2753,7 +2759,16 @@ async function hydrateWorkspaceAtBoot() {
       const requested = new URLSearchParams(location.search).get("session");
       const interrupted = state.sessions.find(session=>session.inFlight);
       const latest=[...state.sessions].sort((a,b)=>String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")))[0];
-      const selected=requested&&state.sessions.some(session=>session.id===requested)?requested:interrupted?.id||latest?.id;
+      const explicit=requested&&state.sessions.some(session=>session.id===requested);
+      let selected=explicit?requested:interrupted?.id||latest?.id;
+      if(selected&&!explicit){
+        const recent=state.sessions.find(session=>session.id===selected);
+        const pid=projectIdFromSession(recent);
+        // Default project entry is its existing coordinator, never create one
+        // silently on boot. Explicit thread deep links retain their destination.
+        const coord=pid&&state.sessions.find(session=>session.id===projectCoordinatorId(pid)&&session.projectId===pid&&session.projectRole==="coordinator");
+        if(coord)selected=coord.id;
+      }
       if(selected)await loadSession(selected);else newSession(null);
     }
     bootWorkspaceReady=true;

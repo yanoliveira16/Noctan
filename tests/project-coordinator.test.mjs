@@ -124,3 +124,12 @@ test("erro/provider e stream real mascaram valores de teste, sem alterar ids, qu
  assert.match(output,/event: error/);assert.match(output,/uuid-kept/);assert.match(output,/usage limits/);
  assert.doesNotMatch(output,/fake-custom-value|sk-testFAKE|fake123456789|fake-backup-key/);
 });
+
+test("active retry clears stale billing presentation, explicit approval is distinguished from limits",()=>{
+ const {sessions,coordinator,tasks}=fixture();
+ const [a,b]=tasks;
+ const board=projectBoard(p,sessions,{running:new Set([a.id]),waiting:new Set([a.id]),billing:new Set([a.id,b.id])});
+ const ra=board.threads.find(t=>t.id===a.id),rb=board.threads.find(t=>t.id===b.id);
+ assert.equal(ra.active,true);assert.equal(ra.awaitingUser,true);assert.equal(ra.billingBlocked,false);
+ assert.equal(rb.awaitingUser,false);assert.equal(rb.billingBlocked,true);
+});
