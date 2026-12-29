@@ -1761,3 +1761,6 @@ main>header,main.projectBoardOpen:not(.agentsOpen)>header{min-height:54px;paddin
   :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea){scrollbar-width:auto;scrollbar-color:auto}
   :is(.chat,.sessions,.boardContent,.boardArtifactStrip,.boardLibraryStrip,.agentTranscript,.agentsList,.projectsPage,.profilePopover,.agentProgressLog,.promptShell textarea)::-webkit-scrollbar-thumb{background:ButtonText}
 }
+
+.voiceFeedbackOption{display:flex;align-items:center;gap:8px;padding:8px 4px 3px;color:#ccc;font-size:12px;cursor:pointer}
+.voiceFeedbackOption input{accent-color:#d6a93b;flex:0 0 auto}
